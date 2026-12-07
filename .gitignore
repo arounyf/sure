@@ -1,0 +1,6 @@
+updater/target/
+updater/out/
+out/
+*.img
+*.img.xz
+*.tar.gz

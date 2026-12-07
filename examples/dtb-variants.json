@@ -1,0 +1,18 @@
+{
+  "method": "extlinux",
+  "default": "standard",
+  "variants": [
+    {
+      "name": "standard",
+      "label": "标准 DTB（串口可用）",
+      "path": "/dtb/rockchip/example-board.dtb",
+      "serial": true
+    },
+    {
+      "name": "peripheral",
+      "label": "外设 DTB（OTG+i2c，串口不可用）",
+      "path": "/dtb/rockchip/example-board-peripheral.dtb",
+      "serial": false
+    }
+  ]
+}

@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SURE-1 · Recovery &amp; Update</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#1d2329;--muted:#69707a;--line:#e3e6ea;--accent:#2563eb;--ok:#15803d;--err:#b91c1c}
+@media (prefers-color-scheme:dark){:root{--bg:#111417;--card:#191d22;--fg:#e6e9ee;--muted:#98a1ac;--line:#2a3037;--accent:#4f8cff;--ok:#4ade80;--err:#f87171}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;display:flex;justify-content:center;padding:40px 16px}
+main{width:100%;max-width:680px}
+header{text-align:center;margin:0 0 22px}
+h1{font-size:30px;margin:0 0 6px;letter-spacing:.01em}
+h2{font-size:14px;margin:0 0 12px;color:var(--muted);font-weight:600;letter-spacing:.02em}
+.sub{color:var(--muted);margin:0 auto;max-width:560px;font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+input[type=file]{flex:1;min-width:200px;font-size:14px;color:var(--fg)}
+select{flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font-size:14px}
+button{border:0;border-radius:8px;padding:9px 16px;font-size:14px;cursor:pointer;background:#e8ebef;color:var(--fg)}
+button.primary{background:var(--accent);color:#fff}
+button.ghost{background:transparent;border:1px solid var(--line)}
+button:disabled{opacity:.45;cursor:not-allowed}
+progress{width:100%;height:10px;appearance:none;border:0;border-radius:6px;overflow:hidden;background:var(--line)}
+progress::-webkit-progress-bar{background:var(--line)}
+progress::-webkit-progress-value{background:var(--accent)}
+progress::-moz-progress-bar{background:var(--accent)}
+.status{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--muted);margin:8px 0 0}
+.status b{color:var(--fg);font-weight:600}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:6px 12px;margin:0 0 14px;font-size:14px}
+.kv dt{color:var(--muted)}.kv dd{margin:0;word-break:break-all}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-all;max-height:180px;overflow:auto;margin:12px 0 0;color:var(--muted)}
+code{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 4px;font-size:12px}
+.hint{font-size:12px;color:var(--muted);margin:10px 0 0}
+.done{color:var(--ok)}.fail{color:var(--err)}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>SURE-1 · Recovery &amp; Update</h1>
+    <p class="sub">单槽、无 A/B、断电可恢复的在线恢复系统</p>
+  </header>
+
+  <div class="card">
+    <h2>系统</h2>
+    <dl class="kv">
+      <dt>设备</dt><dd id="dev">-</dd>
+      <dt>当前 DTB</dt><dd id="dtbCur">-</dd>
+      <dt>升级包</dt><dd id="pkg">（上传并校验后显示）</dd>
+      <dt>supervisor</dt><dd id="sup">-</dd>
+    </dl>
+    <div class="row">
+      <select id="dtbSel" disabled></select>
+      <button id="btnDtb" onclick="switchDtb()" disabled>切换 DTB</button>
+      <button class="ghost" onclick="rebootDev()">重启设备</button>
+    </div>
+    <p class="hint">切换 DTB 后需要重启设备生效；OneKVM DTB 下串口不可用。</p>
+  </div>
+
+  <div class="card">
+    <h2>升级</h2>
+    <div class="row">
+      <input type="file" id="file" accept=".xz,.img,.zst">
+      <button id="btnUp" onclick="upload()">上传</button>
+    </div>
+    <div class="row">
+      <button id="btnFlash" class="primary" onclick="flash()" disabled>开始更新</button>
+      <button id="btnBoot" class="ghost" onclick="bootsys()">返回系统</button>
+    </div>
+    <progress id="bar" value="0" max="100"></progress>
+    <div class="status"><span id="phase">等待上传</span><span id="nums"></span></div>
+    <pre id="log">就绪</pre>
+    <p class="hint">整盘升级包（<code>.img.xz</code>）；SURE 程序小包（<code>sure-*.tar.gz</code>）请在系统内执行 <code>sure upgrade</code>，不要在这里刷。</p>
+    <p class="hint">升级会覆盖系统分区（p2），升级后为全新系统（配置不保留）。</p>
+  </div>
+</main>
+<script>
+let sha = "", busy = false, logLines = [];
+const $ = id => document.getElementById(id);
+function log(s){ logLines.push(s); if (logLines.length > 60) logLines.shift(); $("log").textContent = logLines.join("\n"); }
+function human(n){ return n >= 1048576 ? (n/1048576).toFixed(1)+" MiB" : Math.round(n/1024)+" KiB"; }
+function setBusy(v){ busy = v; $("btnDtb").disabled = v || $("dtbSel").disabled; $("btnFlash").disabled = v || !sha; $("btnUp").disabled = v; $("file").disabled = v; $("btnBoot").disabled = v; }
+
+async function loadDtb(){
+  try {
+    const j = await (await fetch("/dtb")).json();
+    const sel = $("dtbSel");
+    sel.innerHTML = "";
+    for (const v of j.variants) {
+      const o = document.createElement("option");
+      o.value = v.name;
+      o.textContent = v.name + " — " + v.label;
+      sel.appendChild(o);
+    }
+    const cur = j.current || "";
+    const match = j.variants.find(v => v.path === cur);
+    $("dtbCur").textContent = (match ? match.name + "（" + match.label + "）" : cur) || "-";
+    if (match) sel.value = match.name;
+    sel.disabled = j.variants.length === 0;
+    $("btnDtb").disabled = j.variants.length === 0 || busy;
+  } catch(e) { $("dtbCur").textContent = "读取失败"; }
+}
+
+async function switchDtb(){
+  const name = $("dtbSel").value;
+  if (!name || busy) return;
+  if (!confirm("切换 DTB 到 " + name + "？\n\n重启设备后生效；切到 OneKVM DTB 后串口不可用。")) return;
+  try {
+    const r = await fetch("/dtb?name=" + encodeURIComponent(name), {method:"POST"});
+    const t = await r.text();
+    if (!r.ok) { alert("切换失败: " + t); return; }
+    log("DTB 已切换，重启设备后生效");
+    await loadDtb();
+  } catch(e) { alert("切换失败: " + e); }
+}
+
+async function rebootDev(){
+  if (busy) return;
+  if (!confirm("重启设备？")) return;
+  try { await fetch("/reboot", {method:"POST"}); log("正在重启…"); } catch(e) {}
+}
+
+async function upload(){
+  const f = $("file").files[0];
+  if (!f) { alert("先选择升级包"); return; }
+  if (/\.tar\.gz$/i.test(f.name) || /^sure-/i.test(f.name)) {
+    alert("这是 SURE 程序小包，请在系统内执行 sure upgrade，不要在这里刷");
+    return;
+  }
+  setBusy(true); $("btnFlash").disabled = true;
+  log("上传 " + f.name + "（" + human(f.size) + "）");
+  try {
+    const r = await fetch("/upload", {method:"POST", body:f});
+    const j = await r.json();
+    sha = j.sha256 || "";
+    log("上传完成 sha256=" + sha);
+  } catch(e) {
+    log("上传失败: " + e);
+  } finally {
+    setBusy(false);
+    $("btnFlash").disabled = !sha;
+    $("file").disabled = false;
+  }
+}
+
+async function flash(){
+  if (!sha || busy) return;
+  if (!confirm("开始更新？\n\n会覆盖系统分区（p2），升级后配置不保留；过程中断电会自动回到更新模式。")) return;
+  setBusy(true);
+  log("开始写盘…");
+  try {
+    const r = await fetch("/flash", {method:"POST"});
+    if (!r.ok) { log("写盘失败 HTTP " + r.status + ": " + await r.text()); setBusy(false); $("btnFlash").disabled = false; }
+    else log("写盘完成，设备即将重启");
+  } catch(e) {
+    log("写盘请求中断: " + e);
+  }
+}
+
+async function bootsys(){
+  if (busy) return;
+  try { await fetch("/boot", {method:"POST"}); log("正在启动系统…"); } catch(e) { log("启动失败: " + e); }
+}
+
+setInterval(async () => {
+  try {
+    const j = await (await fetch("/progress")).json();
+    const phase = j.phase || "";
+    let pct = 0, nums = "";
+    if (phase.startsWith("uploading")) {
+      pct = j.total ? j.uploaded * 100 / j.total : 0;
+      nums = human(j.uploaded) + " / " + human(j.total);
+    } else if (phase === "uploaded" && j.total) {
+      pct = 100;
+      nums = "上传完成 " + human(j.total);
+    } else if (j.apply_total > 0) {
+      pct = j.applied * 100 / j.apply_total;
+      nums = human(j.applied) + " / " + human(j.apply_total);
+    } else if (phase === "preparing") {
+      nums = "校验升级包…";
+    } else if (phase === "flashing") {
+      nums = "准备写盘…";
+    }
+    $("bar").value = Math.max(0, Math.min(100, pct));
+    $("phase").textContent = phase || "waiting";
+    $("nums").textContent = nums;
+    $("dev").textContent = j.device || "-";
+    $("pkg").textContent = j.pkg || "（上传并校验后显示）";
+    $("sup").textContent = (j.sup || "-") + (j.pkg_sup ? " → " + j.pkg_sup : "");
+    if (!sha && j.sha) { sha = j.sha; $("btnFlash").disabled = busy; }
+    if (phase.startsWith("done")) $("phase").className = "done";
+    else if (phase.startsWith("error")) $("phase").className = "fail";
+  } catch(e) {}
+}, 1000);
+
+loadDtb();
+</script>
+</body>
+</html>

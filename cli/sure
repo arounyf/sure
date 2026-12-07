@@ -1,0 +1,306 @@
+#!/bin/sh
+# SURE-1 命令工具箱
+#
+#   sure status    设备/包/supervisor 状态
+#   sure enter     进入更新模式（--no-reboot 只置标记）
+#   sure check     自检
+#   sure log       最近一次更新日志
+#   sure prev      恢复上一版 supervisor
+#   sure version   SURE 版本
+set -eu
+
+BOOT=/boot
+UPD=$BOOT/updater
+PKG=$UPD/package.json
+COUNT=$UPD/bootcount
+REQ=$UPD/update.request
+INPROG=$UPD/update.inprogress
+LOG=$UPD/update.log
+DEVICE_JSON=${DEVICE_JSON:-/usr/lib/sure/device.json}
+DTB_MANIFEST=$UPD/dtb-variants.json
+CONF=$BOOT/extlinux/extlinux.conf
+
+json() {
+    if [ ! -f "$1" ]; then
+        echo ""
+        return 0
+    fi
+    sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$1" | head -1
+}
+
+need_root() {
+    [ "$(id -u)" = 0 ] || { echo "需要 root" >&2; exit 1; }
+}
+
+sure_version() {
+    v=$(json "$UPD/sure.json" version)
+    if [ -z "$v" ]; then
+        v=$(json "$PKG" supervisor)
+    fi
+    echo "$v"
+}
+
+cmd_status() {
+    echo "SURE-1"
+    echo "supervisor: $(sure_version)"
+    echo "device:     $(json $DEVICE_JSON model_id) · $(json $DEVICE_JSON kernel) · $(json $DEVICE_JSON build_id)"
+    if [ -f "$PKG" ]; then
+        echo "package:    $(json "$PKG" model_id) · $(json "$PKG" kernel) · $(json "$PKG" build_id)"
+    else
+        echo "package:    (p1 里没有 package.json)"
+    fi
+    echo "bootcount:  $(cat "$COUNT" 2>/dev/null || echo -)"
+    if [ -f "$REQ" ]; then
+        echo "update:     requested（重启进更新模式）"
+    else
+        echo "update:     normal"
+    fi
+    if [ -f "$INPROG" ]; then
+        echo "inprogress: yes（下次启动停在更新模式）"
+    fi
+    if [ -f "$LOG" ]; then
+        echo "--- last update"
+        tail -n 12 "$LOG"
+    fi
+}
+
+cmd_enter() {
+    need_root
+    mkdir -p "$UPD"
+    touch "$REQ"
+    sync
+    echo "已置位 $REQ"
+    if [ "${1:-}" = "--no-reboot" ]; then
+        echo "重启后进入更新模式"
+    else
+        echo "2 秒后重启进入更新模式…"
+        sleep 2
+        reboot
+    fi
+}
+
+cmd_upgrade() {
+    need_root
+    pkg=${1:-}
+    [ -n "$pkg" ] || { echo "用法: sure upgrade <sure-*.tar.gz>" >&2; exit 1; }
+    [ -f "$pkg" ] || { echo "文件不存在: $pkg" >&2; exit 1; }
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT INT TERM
+    tar -xzf "$pkg" -C "$tmp" || { echo "解包失败" >&2; exit 1; }
+    [ -f "$tmp/manifest.json" ] || { echo "包缺 manifest.json" >&2; exit 1; }
+    info=$(python3 - "$tmp" <<'PY'
+import hashlib, json, os, sys
+root = sys.argv[1]
+m = json.load(open(os.path.join(root, "manifest.json"), encoding="utf-8"))
+if m.get("standard") != "sure-1":
+    sys.exit("不是 SURE-1 包")
+for rel, meta in m.get("files", {}).items():
+    p = os.path.join(root, rel)
+    if not os.path.isfile(p):
+        sys.exit(f"缺文件: {rel}")
+    if hashlib.sha256(open(p, "rb").read()).hexdigest() != meta.get("sha256"):
+        sys.exit(f"sha256 不符: {rel}")
+print(m.get("version", ""))
+print(m.get("built_at", ""))
+PY
+) || exit 1
+    version=$(printf '%s\n' "$info" | sed -n '1p')
+    built=$(printf '%s\n' "$info" | sed -n '2p')
+    [ -n "$version" ] || { echo "manifest 缺 version" >&2; exit 1; }
+    if [ -s "$UPD/initrd.img" ]; then
+        cp -f "$UPD/initrd.img" "$UPD/initrd.img.prev"
+    fi
+    cp -f "$tmp/usr/sbin/sure" /usr/sbin/.sure.new
+    chmod 755 /usr/sbin/.sure.new
+    mv -f /usr/sbin/.sure.new /usr/sbin/sure
+    cp -f "$tmp/boot/updater/initrd.img" "$UPD/.initrd.img.new"
+    chmod 644 "$UPD/.initrd.img.new"
+    mv -f "$UPD/.initrd.img.new" "$UPD/initrd.img"
+    now=$(date -Is 2>/dev/null || date)
+    cat > "$UPD/sure.json.tmp" <<EOF
+{
+  "standard": "sure-1",
+  "version": "$version",
+  "built_at": "$built",
+  "updated_at": "$now"
+}
+EOF
+    mv -f "$UPD/sure.json.tmp" "$UPD/sure.json"
+    sync
+    echo "SURE 程序已更新到 $version"
+    echo "CLI 立即生效；supervisor 重启后生效"
+}
+
+cmd_check() {
+    rc=0
+    if grep -q ' /boot ' /proc/mounts; then
+        echo "OK   /boot 已挂载"
+    else
+        echo "FAIL /boot 未挂载"
+        rc=1
+    fi
+    if [ -s "$UPD/initrd.img" ]; then
+        echo "OK   supervisor initrd 存在"
+    else
+        echo "FAIL 缺 supervisor initrd"
+        rc=1
+    fi
+    if [ -f "$PKG" ]; then
+        if [ "$(json "$PKG" standard)" = "sure-1" ]; then
+            echo "OK   package.json standard=sure-1"
+        else
+            echo "FAIL package.json standard 不对"
+            rc=1
+        fi
+    else
+        echo "FAIL 缺 package.json"
+        rc=1
+    fi
+    if grep -q '^INITRD /updater/initrd.img' "$BOOT/extlinux/extlinux.conf" 2>/dev/null; then
+        echo "OK   extlinux INITRD 指向 supervisor"
+    else
+        echo "FAIL extlinux INITRD 不对"
+        rc=1
+    fi
+    if [ -f "$COUNT" ]; then
+        echo "OK   bootcount=$(cat "$COUNT")"
+    else
+        echo "FAIL 缺 bootcount"
+        rc=1
+    fi
+    if [ -f /var/lib/growroot.done ]; then
+        echo "OK   growroot 已完成"
+    else
+        echo "WARN growroot 未完成"
+    fi
+    if [ -f "$INPROG" ]; then
+        echo "WARN update.inprogress 存在（下次启动进更新模式）"
+    fi
+    df -h / | tail -1
+    exit $rc
+}
+
+cmd_log() {
+    if [ -f "$LOG" ]; then
+        tail -n 100 "$LOG"
+    else
+        echo "没有更新日志（还没用 0.3.0+ supervisor 升级过）"
+    fi
+}
+
+cmd_prev() {
+    need_root
+    if [ ! -s "$UPD/initrd.img.prev" ]; then
+        echo "没有 initrd.img.prev" >&2
+        exit 1
+    fi
+    cp -f "$UPD/initrd.img.prev" "$UPD/.initrd.img.tmp"
+    mv -f "$UPD/.initrd.img.tmp" "$UPD/initrd.img"
+    sync
+    echo "已恢复上一版 supervisor，重启后生效"
+}
+
+cmd_version() {
+    echo "SURE-1 supervisor $(sure_version)"
+}
+
+dtb_status() {
+    python3 - "$DTB_MANIFEST" "$CONF" <<'PY'
+import json, os, re, sys
+manifest, conf = sys.argv[1], sys.argv[2]
+cur = "?"
+try:
+    with open(conf, encoding="utf-8") as f:
+        mm = re.search(r'^\s*FDT\s+(\S+)', f.read(), re.M)
+    if mm:
+        cur = mm.group(1)
+except OSError:
+    pass
+print("当前 FDT:", cur)
+if not os.path.isfile(manifest):
+    print("本机型没有 DTB 变体清单（只显示当前 FDT）")
+    sys.exit(0)
+try:
+    data = json.load(open(manifest, encoding="utf-8"))
+except Exception as e:
+    print("清单解析失败:", e)
+    sys.exit(1)
+print("可用变体:")
+for v in data.get("variants", []):
+    mark = "*" if v.get("path") == cur else " "
+    print(f" {mark} {v.get('name')}  {v.get('label', '')}  {v.get('path')}")
+PY
+}
+
+dtb_set() {
+    need_root
+    name=${1:-}
+    [ -n "$name" ] || { echo "用法: sure dtb <name> [--yes]" >&2; exit 1; }
+    info=$(python3 - "$DTB_MANIFEST" "$name" <<'PY'
+import json, os, sys
+manifest, name = sys.argv[1], sys.argv[2]
+if not os.path.isfile(manifest):
+    sys.exit("本机型没有 DTB 变体清单")
+data = json.load(open(manifest, encoding="utf-8"))
+for v in data.get("variants", []):
+    if v.get("name") == name:
+        print(v.get("path", ""))
+        print(v.get("label", ""))
+        sys.exit(0)
+sys.exit(f"没有这个变体: {name}")
+PY
+) || exit 1
+    path=$(printf '%s\n' "$info" | sed -n '1p')
+    label=$(printf '%s\n' "$info" | sed -n '2p')
+    [ -n "$path" ] || { echo "变体路径为空" >&2; exit 1; }
+    case "$path" in
+        /dtb/*) ;;
+        *) echo "非法的 DTB 路径: $path" >&2; exit 1 ;;
+    esac
+    file="$BOOT$path"
+    [ -f "$file" ] || { echo "目标 DTB 不存在: $file" >&2; exit 1; }
+    if [ "${2:-}" != "--yes" ]; then
+        printf '切换 FDT 到 %s（%s）？[y/N] ' "$name" "$label"
+        read ans || ans=""
+        case "$ans" in
+            y|Y|yes|YES) ;;
+            *) echo "已取消"; exit 1 ;;
+        esac
+    fi
+    cp -f "$CONF" "$CONF.bak"
+    tmp="$CONF.tmp.$$"
+    sed "s#^[[:space:]]*FDT[[:space:]].*#  FDT $path#" "$CONF" > "$tmp"
+    if ! grep -q "FDT $path" "$tmp"; then
+        rm -f "$tmp"
+        echo "FDT 行替换失败" >&2
+        exit 1
+    fi
+    mv -f "$tmp" "$CONF"
+    sync
+    echo "已切换 FDT -> $path（$label）"
+    echo "重启后生效"
+}
+
+case "${1:-help}" in
+    status)  cmd_status ;;
+    enter)   shift; cmd_enter "$@" ;;
+    upgrade) shift; cmd_upgrade "$@" ;;
+    check)   cmd_check ;;
+    log)     cmd_log ;;
+    prev)    cmd_prev ;;
+    version) cmd_version ;;
+    dtb)     shift; case "${1:-status}" in status) dtb_status ;; *) dtb_set "$@" ;; esac ;;
+    *)
+        cat <<'EOF'
+用法: sure <命令>
+  status    设备/包/supervisor 状态
+  enter     进入更新模式（--no-reboot 只置标记）
+  upgrade <file>  系统内升级 SURE 程序（CLI + supervisor + 页面）
+  check     自检
+  log       最近一次更新日志
+  prev      恢复上一版 supervisor
+  version   SURE 版本
+  dtb [status|<name>]  查看/切换 DTB 变体（--yes 跳过确认）
+EOF
+        ;;
+esac

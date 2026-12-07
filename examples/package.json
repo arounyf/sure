@@ -1,0 +1,9 @@
+{
+  "standard": "sure-1",
+  "supervisor": "0.4.3",
+  "model": "EXAMPLE-BOARD",
+  "model_id": "example-board",
+  "kernel": "6.1.x-example",
+  "build_id": "20261207.example",
+  "built_at": "2026-12-07T00:00:00+08:00"
+}
