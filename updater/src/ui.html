@@ -84,7 +84,7 @@ function setBusy(v){ busy = v; $("btnDtb").disabled = v || $("dtbSel").disabled;
 
 async function loadDtb(){
   try {
-    const j = await (await fetch("/dtb")).json();
+    const j = await (await fetch("/dtb?t=" + Date.now(), {cache:"no-store"})).json();
     const sel = $("dtbSel");
     sel.innerHTML = "";
     for (const v of j.variants) {
@@ -167,9 +167,11 @@ async function bootsys(){
   try { await fetch("/boot", {method:"POST"}); log("正在启动系统…"); } catch(e) { log("启动失败: " + e); }
 }
 
+let pollFail = 0;
 setInterval(async () => {
   try {
-    const j = await (await fetch("/progress")).json();
+    const j = await (await fetch("/state?t=" + Date.now(), {cache:"no-store"})).json();
+    pollFail = 0;
     const phase = j.phase || "";
     let pct = 0, nums = "";
     if (phase.startsWith("uploading")) {
@@ -195,7 +197,9 @@ setInterval(async () => {
     if (!sha && j.sha) { sha = j.sha; $("btnFlash").disabled = busy; }
     if (phase.startsWith("done")) $("phase").className = "done";
     else if (phase.startsWith("error")) $("phase").className = "fail";
-  } catch(e) {}
+  } catch(e) {
+    if (++pollFail >= 3) { $("phase").textContent = "状态获取失败（请刷新页面）"; }
+  }
 }, 1000);
 
 loadDtb();

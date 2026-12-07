@@ -1269,7 +1269,7 @@ fn handle_conn(mut stream: TcpStream, st: Arc<State>, listener_ip: String) {
         ("GET", "/") => {
             http_response(&stream, "200 OK", "text/html; charset=utf-8", UI_HTML.as_bytes());
         }
-        ("GET", "/progress") => {
+        ("GET", "/state") | ("GET", "/progress") => {
             let body = progress_json(&st);
             http_response(&stream, "200 OK", "application/json", &body);
         }
