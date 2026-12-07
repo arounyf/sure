@@ -15,7 +15,7 @@
 3. 整盘：升级包是整盘镜像，OTA 时按分区路由写入
 4. 可恢复：任何写入阶段断电，下次启动回到更新模式，不砖
 5. 干净升级：不回灌任何配置；升级后是全新系统，MAC 按 eMMC CID 重新派生
-6. 两套包：p1 分区镜像（线刷）+ 整盘镜像（线刷/OTA）
+6. 三套包：p1 分区镜像（线刷 boot）+ boot 引导镜像（线刷地址 0，空系统进 SURE）+ 整盘镜像（线刷/OTA）
 
 ## 2. 术语
 
@@ -28,7 +28,8 @@
 | bootcount | 连续启动失败计数（`/boot/updater/bootcount`） |
 | update.request | 请求进入更新模式的标记 |
 | update.inprogress | 升级进行中的标记（断电恢复依据） |
-| p1 包 | p1 分区镜像，线刷用 |
+| p1 包 | p1 分区镜像，线刷到 boot 分区用 |
+| boot 镜像 | 整盘前缀（GPT + loader + p1），从地址 0 线刷；空 p2 自动进 SURE |
 | 整包 | 整盘镜像，线刷与 OTA 共用 |
 
 ## 3. 分区布局
@@ -44,16 +45,19 @@ p2  rootfs  1GiB（镜像内）→ 首启 growroot 扩到整块 eMMC
 - p2 起始固定；整包内 p2 不得大于设备 p2
 - 布局不一致时 updater **必须拒绝**，不得部分写入
 
-## 4. 两套包
+## 4. 三套包
 
 | 包 | 内容 | 用途 |
 |---|---|---|
-| `<model>-<krel>-<stamp>-p1.img.xz` | p1 分区镜像 | 线刷 boot 分区，保留 rootfs 与配置 |
+| `<model>-<krel>-<stamp>-p1.img.xz` | p1 分区镜像 | 线刷到 boot 分区（偏移 180MiB），保留 rootfs 与配置 |
+| `<model>-<krel>-<stamp>-boot.img.xz` | 整盘前缀：GPT + loader + p1 | 从地址 **0** 线刷；p2 为空时自动进 SURE，再在线 OTA |
 | `<model>-<krel>-<stamp>.img.xz` | 整盘镜像 | 线刷整盘（出厂/救砖）；网页 OTA |
 
 - 压缩：xz；上传时边收边算 sha256
-- manifest 字段：`standard: "sure-1"`、`image`、`p1_image`、`updater_initrd`
-  及各自 sha256/大小
+- manifest 字段：`standard: "sure-1"`、`image`、`p1_image`、`boot_image`、
+  `updater_initrd` 及各自 sha256/大小
+- `-boot` 会重写 GPT（p2=1GiB），只用于空盘/救砖，不保留原 p2；
+  `-p1` 才是保留 p2 的 boot 更新包
 - 内核与 `/lib/modules` 永远在同一个整包里，不单独发 rootfs-only 包
 
 ### 4.1 包元数据（SURE-1 必做）
@@ -248,7 +252,7 @@ sure-<version>.tar.gz
 - [ ] SURE 小包 `sure-<version>.tar.gz` + `sure upgrade` 可用
 - [ ] 机型提供 `dtb-variants.json`（可选；没有则只显示当前 FDT）
 - [ ] **不回灌**任何配置（`/etc/example-product`、MAC 文件都不保留）
-- [ ] 两套包 + manifest `standard: sure-1`
+- [ ] 三套包 + manifest `standard: sure-1`
 - [ ] 断电矩阵逐项实测
 - [ ] 首启 growroot 自动扩容
 
