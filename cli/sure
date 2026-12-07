@@ -159,7 +159,7 @@ cmd_check() {
         echo "FAIL 缺 package.json"
         rc=1
     fi
-    if grep -q '^INITRD /updater/initrd.img' "$BOOT/extlinux/extlinux.conf" 2>/dev/null; then
+    if grep -qiE '^[[:space:]]*initrd[[:space:]]+/updater/initrd.img' "$BOOT/extlinux/extlinux.conf" 2>/dev/null; then
         echo "OK   extlinux INITRD 指向 supervisor"
     else
         echo "FAIL extlinux INITRD 不对"
@@ -240,7 +240,7 @@ manifest, conf = sys.argv[1], sys.argv[2]
 cur = "?"
 try:
     with open(conf, encoding="utf-8") as f:
-        mm = re.search(r'^\s*FDT\s+(\S+)', f.read(), re.M)
+        mm = re.search(r'^\s*fdt\s+(\S+)', f.read(), re.M | re.I)
     if mm:
         cur = mm.group(1)
 except OSError:
@@ -298,8 +298,22 @@ PY
     fi
     cp -f "$CONF" "$CONF.bak"
     tmp="$CONF.tmp.$$"
-    sed "s#^[[:space:]]*FDT[[:space:]].*#  FDT $path#" "$CONF" > "$tmp"
-    if ! grep -q "FDT $path" "$tmp"; then
+    # 保留原文件里 FDT/fdt 的大小写和缩进（RK3588 的 extlinux 用小写 fdt）
+    if ! awk -v p="$path" '
+        BEGIN { done = 0 }
+        match($0, /^[ \t]*[Ff][Dd][Tt][ \t]+/) {
+            printf "%s%s\n", substr($0, 1, RLENGTH), p
+            done = 1
+            next
+        }
+        { print }
+        END { if (!done) exit 2 }
+    ' "$CONF" > "$tmp"; then
+        rm -f "$tmp"
+        echo "FDT 行替换失败" >&2
+        exit 1
+    fi
+    if ! grep -qi "fdt $path" "$tmp"; then
         rm -f "$tmp"
         echo "FDT 行替换失败" >&2
         exit 1

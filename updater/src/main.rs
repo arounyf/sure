@@ -675,18 +675,48 @@ fn read_dtb_manifest() -> Vec<DtbVariant> {
     out
 }
 
+fn fdt_path_in_line(line: &str) -> Option<String> {
+    let t = line.trim_start();
+    let token = t.get(..3)?;
+    if !token.eq_ignore_ascii_case("fdt") {
+        return None;
+    }
+    let rest = t.get(3..)?;
+    if !rest.starts_with(|c: char| c.is_whitespace()) {
+        return None;
+    }
+    let p = rest.trim();
+    if p.is_empty() {
+        None
+    } else {
+        Some(p.to_string())
+    }
+}
+
+fn fdt_rewrite_line(line: &str, path: &str) -> Option<String> {
+    let t = line.trim_start();
+    let token = t.get(..3)?;
+    if !token.eq_ignore_ascii_case("fdt") {
+        return None;
+    }
+    let rest = t.get(3..)?;
+    if !rest.starts_with(|c: char| c.is_whitespace()) {
+        return None;
+    }
+    let indent_len = line.len() - t.len();
+    let lead_ws = rest.len() - rest.trim_start().len();
+    Some(format!(
+        "{}{}{}{}",
+        &line[..indent_len],
+        token,
+        &rest[..lead_ws],
+        path
+    ))
+}
+
 fn current_fdt() -> Option<String> {
     let text = fs::read_to_string("/boot/extlinux/extlinux.conf").ok()?;
-    for line in text.lines() {
-        let t = line.trim_start();
-        if let Some(rest) = t.strip_prefix("FDT") {
-            let p = rest.trim();
-            if !p.is_empty() {
-                return Some(p.to_string());
-            }
-        }
-    }
-    None
+    text.lines().find_map(fdt_path_in_line)
 }
 
 fn switch_fdt(path: &str) -> Result<(), String> {
@@ -702,9 +732,9 @@ fn switch_fdt(path: &str) -> Result<(), String> {
     let mut out = String::new();
     let mut done = false;
     for line in text.lines() {
-        if line.trim_start().starts_with("FDT") {
-            let indent = &line[..line.len() - line.trim_start().len()];
-            out.push_str(&format!("{indent}FDT {path}\n"));
+        if let Some(new_line) = fdt_rewrite_line(line, path) {
+            out.push_str(&new_line);
+            out.push('\n');
             done = true;
         } else {
             out.push_str(line);
@@ -1029,16 +1059,7 @@ fn copy_tree_atomic(src: &Path, dst: &Path) -> io::Result<()> {
 
 fn read_fdt_line(conf: &Path) -> Option<String> {
     let text = fs::read_to_string(conf).ok()?;
-    for line in text.lines() {
-        let t = line.trim_start();
-        if let Some(rest) = t.strip_prefix("FDT") {
-            let p = rest.trim();
-            if !p.is_empty() {
-                return Some(p.to_string());
-            }
-        }
-    }
-    None
+    text.lines().find_map(fdt_path_in_line)
 }
 
 fn rewrite_fdt(conf: &Path, fdt: &str) -> io::Result<()> {
@@ -1046,9 +1067,9 @@ fn rewrite_fdt(conf: &Path, fdt: &str) -> io::Result<()> {
     let mut out = String::new();
     let mut done = false;
     for line in text.lines() {
-        if line.trim_start().starts_with("FDT") {
-            let indent = &line[..line.len() - line.trim_start().len()];
-            out.push_str(&format!("{indent}FDT {fdt}\n"));
+        if let Some(new_line) = fdt_rewrite_line(line, fdt) {
+            out.push_str(&new_line);
+            out.push('\n');
             done = true;
         } else {
             out.push_str(line);
