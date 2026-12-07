@@ -604,7 +604,9 @@ fn read_device_info() -> Option<DeviceInfo> {
 fn validate_p1_stage(path: &str, device_model: Option<&str>) -> Result<PackageMeta, String> {
     let dev = loop_mount(path, P1IMG)?;
     let res = (|| -> Result<PackageMeta, String> {
-        let meta = read_package_meta(&Path::new(P1IMG).join("updater/package.json"))?;
+        let pkg_path = Path::new(P1IMG).join("updater/package.json");
+        let meta = read_package_meta(&pkg_path)
+            .map_err(|_| "不是 SURE-1 整盘包（缺 updater/package.json）".to_string())?;
         if !meta.standard.starts_with("sure-1") {
             return Err(format!("不是 SURE-1 升级包（standard={:?}）", meta.standard));
         }

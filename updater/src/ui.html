@@ -72,7 +72,8 @@ code{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding
     <progress id="bar" value="0" max="100"></progress>
     <div class="status"><span id="phase">等待上传</span><span id="nums"></span></div>
     <pre id="log">就绪</pre>
-    <p class="hint">整盘升级包（<code>.img.xz</code>）；SURE 程序小包（<code>sure-*.tar.gz</code>）请在系统内执行 <code>sure upgrade</code>，不要在这里刷。</p>
+    <p class="hint">只支持 SURE-1 整盘包（<code>.img.xz</code>，p1 内带 <code>updater/package.json</code>）；ophub/厂商镜像不能在这里升级。</p>
+    <p class="hint">SURE 程序小包（<code>sure-*.tar.gz</code>）请在系统内执行 <code>sure upgrade</code>，不要在这里刷。</p>
     <p class="hint">升级会覆盖系统分区（p2），升级后为全新系统（配置不保留）。</p>
   </div>
 </main>
@@ -125,7 +126,7 @@ async function rebootDev(){
 async function upload(){
   const f = $("file").files[0];
   if (!f) { alert("先选择升级包"); return; }
-  if (/\.tar\.gz$/i.test(f.name) || /^sure-/i.test(f.name)) {
+  if (/\.tar\.gz$/i.test(f.name)) {
     alert("这是 SURE 程序小包，请在系统内执行 sure upgrade，不要在这里刷");
     return;
   }
