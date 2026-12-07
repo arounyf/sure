@@ -42,24 +42,6 @@ code{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding
   </header>
 
   <div class="card">
-    <h2>升级</h2>
-    <div class="bar"><div id="barFill"></div></div>
-    <div class="status"><span id="phase">等待上传</span><span id="nums"></span></div>
-    <div class="row" style="margin-top:14px">
-      <input type="file" id="file" accept=".xz,.img,.zst">
-      <button id="btnUp" onclick="upload()">上传</button>
-    </div>
-    <div class="row">
-      <button id="btnFlash" class="primary" onclick="flash()" disabled>开始更新</button>
-      <button id="btnBoot" class="ghost" onclick="bootsys()">返回系统</button>
-    </div>
-    <pre id="log">就绪</pre>
-    <p class="hint">只支持 SURE-1 整盘包（<code>.img.xz</code>，p1 内带 <code>updater/package.json</code>）；ophub/厂商镜像不能在这里升级。</p>
-    <p class="hint">SURE 程序小包（<code>sure-*.tar.gz</code>）请在系统内执行 <code>sure upgrade</code>，不要在这里刷。</p>
-    <p class="hint">升级会覆盖系统分区（p2），升级后为全新系统（配置不保留）。</p>
-  </div>
-
-  <div class="card">
     <h2>系统</h2>
     <dl class="kv">
       <dt>设备</dt><dd id="dev">-</dd>
@@ -73,6 +55,24 @@ code{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding
       <button class="ghost" onclick="rebootDev()">重启设备</button>
     </div>
     <p class="hint">切换 DTB 后需要重启设备生效；外设 DTB 下串口不可用。</p>
+  </div>
+
+  <div class="card">
+    <h2>升级</h2>
+    <div class="row">
+      <input type="file" id="file" accept=".xz,.img,.zst">
+      <button id="btnUp" onclick="upload()">上传</button>
+    </div>
+    <div class="row">
+      <button id="btnFlash" class="primary" onclick="flash()" disabled>开始更新</button>
+      <button id="btnBoot" class="ghost" onclick="bootsys()">返回系统</button>
+    </div>
+    <div class="bar"><div id="barFill"></div></div>
+    <div class="status"><span id="phase">等待上传</span><span id="nums"></span></div>
+    <pre id="log">就绪</pre>
+    <p class="hint">只支持 SURE-1 整盘包（<code>.img.xz</code>，p1 内带 <code>updater/package.json</code>）；ophub/厂商镜像不能在这里升级。</p>
+    <p class="hint">SURE 程序小包（<code>sure-*.tar.gz</code>）请在系统内执行 <code>sure upgrade</code>，不要在这里刷。</p>
+    <p class="hint">升级会覆盖系统分区（p2），升级后为全新系统（配置不保留）。</p>
   </div>
 </main>
 <script>
