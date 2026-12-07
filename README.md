@@ -122,3 +122,5 @@ GNU General Public License v3.0（GPL-3.0-only）。
 Copyright (c) 2026 arounyf
 
 本仓库代码以 GPL-3.0 发布；分发二进制（如 `sure-*.tar.gz`、镜像）时需同时提供对应源代码。
+
+对应源代码：https://gitee.com/arounyf/sure
