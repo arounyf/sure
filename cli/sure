@@ -19,7 +19,6 @@ INPROG=$UPD/update.inprogress
 LOG=$UPD/update.log
 DTB_MANIFEST=$UPD/dtb-variants.json
 CONF=$BOOT/extlinux/extlinux.conf
-DEVICE_JSON=${DEVICE_JSON:-/usr/lib/sure/device.json}
 
 json() {
     if [ ! -f "$1" ]; then
@@ -46,7 +45,7 @@ cmd_status() {
     echo "supervisor: $(sure_version)"
     p=$(cat "$UPD/web.port" 2>/dev/null || true)
     echo "web port:   ${p:-8087 (default)}"
-    echo "device:     $(json $DEVICE_JSON model_id) · $(json $DEVICE_JSON kernel) · $(json $DEVICE_JSON build_id)"
+    echo "device:     $(json /usr/lib/one-kvm/base.json model_id) · $(json /usr/lib/one-kvm/base.json kernel) · $(json /usr/lib/one-kvm/base.json build_id)"
     if [ -f "$PKG" ]; then
         echo "package:    $(json "$PKG" model_id) · $(json "$PKG" kernel) · $(json "$PKG" build_id)"
     else

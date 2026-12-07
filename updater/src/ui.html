@@ -54,7 +54,7 @@ code{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding
       <button id="btnDtb" onclick="switchDtb()" disabled>切换 DTB</button>
       <button class="ghost" onclick="rebootDev()">重启设备</button>
     </div>
-    <p class="hint">切换 DTB 后需要重启设备生效；外设 DTB 下串口不可用。</p>
+    <p class="hint" id="dtbHint">切换 DTB 后需要重启设备生效。</p>
   </div>
 
   <div class="card">
@@ -76,7 +76,7 @@ code{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding
   </div>
 </main>
 <script>
-let sha = "", busy = false, logLines = [];
+let sha = "", busy = false, logLines = [], dtbVariants = [];
 const $ = id => document.getElementById(id);
 function log(s){ logLines.push(s); if (logLines.length > 60) logLines.shift(); $("log").textContent = logLines.join("\n"); }
 function human(n){ return n >= 1048576 ? (n/1048576).toFixed(1)+" MiB" : Math.round(n/1024)+" KiB"; }
@@ -85,6 +85,7 @@ function setBusy(v){ busy = v; $("btnDtb").disabled = v || $("dtbSel").disabled;
 async function loadDtb(){
   try {
     const j = await (await fetch("/dtb?t=" + Date.now(), {cache:"no-store"})).json();
+    dtbVariants = j.variants || [];
     const sel = $("dtbSel");
     sel.innerHTML = "";
     for (const v of j.variants) {
@@ -99,13 +100,29 @@ async function loadDtb(){
     if (match) sel.value = match.name;
     sel.disabled = j.variants.length === 0;
     $("btnDtb").disabled = j.variants.length === 0 || busy;
+    sel.onchange = updateDtbHint;
+    updateDtbHint();
   } catch(e) { $("dtbCur").textContent = "读取失败"; }
+}
+
+function dtbVariant(name){ return dtbVariants.find(v => v.name === name); }
+function serialNote(v){
+  if (v && v.serial === false) return " 该变体不使用串口控制台，切换后串口不可用。";
+  if (v && v.serial === true) return " 该变体保留串口控制台。";
+  return "";
+}
+function updateDtbHint(){
+  $("dtbHint").textContent = "切换 DTB 后需要重启设备生效。" + serialNote(dtbVariant($("dtbSel").value));
 }
 
 async function switchDtb(){
   const name = $("dtbSel").value;
   if (!name || busy) return;
-  if (!confirm("切换 DTB 到 " + name + "？\n\n重启设备后生效；切到 OneKVM DTB 后串口不可用。")) return;
+  const v = dtbVariant(name);
+  let msg = "切换 DTB 到 " + name + "？\n\n重启设备后生效。";
+  if (v && v.serial === false) msg += "\n该变体不使用串口控制台，切换后串口不可用。";
+  else if (v && v.serial === true) msg += "\n该变体保留串口控制台。";
+  if (!confirm(msg)) return;
   try {
     const r = await fetch("/dtb?name=" + encodeURIComponent(name), {method:"POST"});
     const t = await r.text();
