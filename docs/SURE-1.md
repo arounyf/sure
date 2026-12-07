@@ -54,7 +54,7 @@ p2  rootfs  1GiB（镜像内）→ 首启 growroot 扩到整块 eMMC
 - 压缩：xz；上传时边收边算 sha256
 - manifest 字段：`standard: "sure-1"`、`image`、`boot_image`、
   `updater_initrd` 及各自 sha256/大小
-- `-boot` 会重写 GPT（p2=1GiB），只用于空盘/救砖，不保留原 p2
+- `-boot` 会重写 GPT（p2=1GiB），并清零 p2 前 1MiB（旧 rootfs 超级块），旧系统也无法挂载 → 必定进 SURE；只用于空盘/救砖，不保留原 p2
 - 内核与 `/lib/modules` 永远在同一个整包里，不单独发 rootfs-only 包
 
 ### 4.1 包元数据（SURE-1 必做）
