@@ -54,7 +54,7 @@ p2  rootfs  1GiB（镜像内）→ 首启 growroot 扩到整块 eMMC
 - 压缩：xz；上传时边收边算 sha256
 - manifest 字段：`standard: "sure-1"`、`image`、`boot_image`、
   `updater_initrd` 及各自 sha256/大小
-- `-boot` 会重写 GPT（p2=1GiB），并清零 p2 前 1MiB（旧 rootfs 超级块），旧系统也无法挂载 → 必定进 SURE；只用于空盘/救砖，不保留原 p2
+- `-boot` 会重写 GPT（p2=1GiB）；p1 内含 `update.inprogress`，supervisor 启动即进 SURE，与旧 rootfs 类型无关（OTA 成功后清除）；另清 p2 前 1MiB 作第二层保险。只用于空盘/救砖，不保留原 p2
 - boot 镜像按 profile 的 `BOOT_PART`/`ROOT_PART` 截取（不写死 p1/p2）：
   从地址 0 复制到 rootfs 分区起点，再把 rootfs 前 1MiB 清零；
   其他机型（RK3588 等）只要 boot/rootfs 分区号在 profile 里配对即可复用

@@ -11,7 +11,7 @@ SURE-1 是一套面向 Arm64 嵌入式 Linux 的**单槽、无 A/B、断电可�
 - 不设 recovery 分区：固件从浏览器/系统内直接进来
 - 断电可恢复：写盘前打 `update.inprogress`，下次启动自动回到更新模式
 - 干净升级：不回灌旧系统配置
-- 两套包：boot 引导镜像（线刷地址 0，清 p2 超级块必定进 SURE）+ 整盘镜像（线刷/OTA）
+- 两套包：boot 引导镜像（线刷地址 0，p1 带 update.inprogress 必定进 SURE）+ 整盘镜像（线刷/OTA）
 - 系统内自更新：只改 SURE 程序本身时用 `sure upgrade` 小包，不重编整镜像
 
 ## 架构
