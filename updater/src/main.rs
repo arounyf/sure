@@ -378,7 +378,7 @@ fn run_dhcp(mac: [u8; 6]) -> Option<DhcpOffer> {
         }
     };
     let _ = sock.set_broadcast(true);
-    let _ = sock.set_read_timeout(Some(Duration::from_secs(4)));
+    let _ = sock.set_read_timeout(Some(Duration::from_secs(3)));
     unsafe {
         let fd = sock.as_raw_fd();
         let ifname = CString::new("eth0").ok()?;
@@ -392,7 +392,9 @@ fn run_dhcp(mac: [u8; 6]) -> Option<DhcpOffer> {
     }
     let bcast = std::net::SocketAddr::from(([255, 255, 255, 255], 67));
     let mut buf = [0u8; 1500];
-    for attempt in 0..3 {
+    // Switches/routers may answer DHCP only after 10+ seconds on cold boot;
+    // 3 attempts (12s) was too short. Retry 15 times (~45s).
+    for attempt in 0..15 {
         let xid = ((std::process::id() as u32) ^ 0x4f4b564d) ^ attempt;
         let discover = build_dhcp(1, xid, mac, None);
         match sock.send_to(&discover, bcast) {

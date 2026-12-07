@@ -1,7 +1,7 @@
 {
   "name": "sure",
   "standard": "sure-1",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "built_at": "2026-12-07T00:00:00+08:00",
   "files": {
     "usr/sbin/sure": {
