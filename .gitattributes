@@ -1,0 +1,7 @@
+* text=auto
+*.sh text eol=lf
+*.rs text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+sure text eol=lf
