@@ -270,6 +270,9 @@ manifest, name = sys.argv[1], sys.argv[2]
 if not os.path.isfile(manifest):
     sys.exit("no DTB variant manifest for this model")
 data = json.load(open(manifest, encoding="utf-8"))
+method = data.get("method", "")
+if method and method != "extlinux":
+    sys.exit(f"unsupported DTB method: {method}")
 for v in data.get("variants", []):
     if v.get("name") == name:
         print(v.get("path", ""))

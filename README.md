@@ -66,6 +66,55 @@ cd ..
 
 示例文件在 `examples/`。
 
+## DTB 变体清单（下拉框的数据来源）
+
+更新页的 DTB 下拉框和 `sure dtb` 都**不扫描** DTB 目录，只读 p1 里的固定清单：
+
+```
+/boot/updater/dtb-variants.json
+```
+
+清单由**机型构建钩子**在打包 p1 时写入；supervisor、CLI、OTA 都不会生成或改写它。
+整盘镜像和 boot 镜像都带着它。没有清单的机型不提供切换，页面只显示当前 FDT。
+
+| 字段 | 说明 |
+|---|---|
+| `method` | 目前只定义 `extlinux`；其它 boot chain 留给 SURE-2 |
+| `default` | 默认变体名（当前版本仅作说明，不会自动切换） |
+| `variants[].name` | 标识，`sure dtb <name>` 与 `POST /dtb?name=` 使用 |
+| `variants[].label` | 下拉框显示文本 |
+| `variants[].path` | 相对 `/boot` 的路径，必须以 `/dtb/` 开头且文件存在 |
+| `variants[].serial` | `true`/`false` 用于页面提示串口可用性；省略则不提示 |
+
+运行时行为：
+
+- 下拉框按 `path == current` 选中当前 DTB；`current` 读自 extlinux 的 `FDT`/`fdt` 行
+- 清单缺失或为空：下拉框禁用，不能切换；提交未知名字返回 400
+- 切换只改 extlinux 的 FDT 行（大小写不敏感，保留原大小写和缩进），备份
+  `extlinux.conf.bak` 后原子替换，重启生效
+
+构建时生成示例（写入 p1 根，即镜像里的 `/boot`）：
+
+```python
+import json, os
+
+os.makedirs("/boot/updater", exist_ok=True)
+manifest = {
+    "method": "extlinux",
+    "default": "standard",
+    "variants": [
+        {"name": "standard", "label": "Standard DTB (serial available)",
+         "path": "/dtb/rockchip/example-board.dtb", "serial": True},
+        {"name": "peripheral", "label": "Peripheral DTB (OTG+i2c, serial unavailable)",
+         "path": "/dtb/rockchip/example-board-peripheral.dtb", "serial": False},
+    ],
+}
+with open("/boot/updater/dtb-variants.json", "w", encoding="utf-8") as f:
+    json.dump(manifest, f, ensure_ascii=False, indent=2)
+```
+
+完整示例见 `examples/dtb-variants.json`。
+
 ## 使用
 
 ```bash

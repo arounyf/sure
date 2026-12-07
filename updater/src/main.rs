@@ -593,6 +593,21 @@ fn json_get_str(text: &str, key: &str) -> Option<String> {
     Some(rest[..end].to_string())
 }
 
+fn json_get_bool(text: &str, key: &str) -> Option<bool> {
+    let pat = format!("\"{key}\"");
+    let i = text.find(&pat)?;
+    let rest = &text[i + pat.len()..];
+    let colon = rest.find(':')?;
+    let rest = rest[colon + 1..].trim_start();
+    if rest.starts_with("true") {
+        Some(true)
+    } else if rest.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 fn read_package_meta(path: &Path) -> Result<PackageMeta, String> {
     let text = fs::read_to_string(path)
         .map_err(|e| format!("failed to read package metadata {}: {e}", path.display()))?;
@@ -652,10 +667,17 @@ struct DtbVariant {
     name: String,
     label: String,
     path: String,
+    serial: Option<bool>,
 }
 
-fn read_dtb_manifest() -> Vec<DtbVariant> {
+struct DtbManifest {
+    method: String,
+    variants: Vec<DtbVariant>,
+}
+
+fn read_dtb_manifest() -> DtbManifest {
     let text = fs::read_to_string("/boot/updater/dtb-variants.json").unwrap_or_default();
+    let method = json_get_str(&text, "method").unwrap_or_default();
     let mut out = Vec::new();
     let mut rest = text.as_str();
     while let Some(i) = rest.find('{') {
@@ -668,11 +690,12 @@ fn read_dtb_manifest() -> Vec<DtbVariant> {
                 name,
                 label: json_get_str(obj, "label").unwrap_or_default(),
                 path: json_get_str(obj, "path").unwrap_or_default(),
+                serial: json_get_bool(obj, "serial"),
             });
         }
         rest = &tail[end + 1..];
     }
-    out
+    DtbManifest { method, variants: out }
 }
 
 fn fdt_path_in_line(line: &str) -> Option<String> {
@@ -754,14 +777,21 @@ fn switch_fdt(path: &str) -> Result<(), String> {
 
 fn dtb_json() -> Vec<u8> {
     let current = current_fdt().unwrap_or_default();
-    let items: Vec<String> = read_dtb_manifest()
+    let manifest = read_dtb_manifest();
+    let items: Vec<String> = manifest
+        .variants
         .iter()
         .map(|v| {
+            let serial = match v.serial {
+                Some(b) => format!(",\"serial\":{b}"),
+                None => String::new(),
+            };
             format!(
-                "{{\"name\":\"{}\",\"label\":\"{}\",\"path\":\"{}\"}}",
+                "{{\"name\":\"{}\",\"label\":\"{}\",\"path\":\"{}\"{}}}",
                 json_escape(&v.name),
                 json_escape(&v.label),
-                json_escape(&v.path)
+                json_escape(&v.path),
+                serial
             )
         })
         .collect();
@@ -1330,8 +1360,17 @@ fn handle_conn(mut stream: TcpStream, st: Arc<State>, listener_ip: String) {
                 .split('&')
                 .find_map(|kv| kv.strip_prefix("name="))
                 .unwrap_or("");
-            let variants = read_dtb_manifest();
-            let Some(v) = variants.iter().find(|v| v.name == name) else {
+            let manifest = read_dtb_manifest();
+            if !manifest.method.is_empty() && !manifest.method.eq_ignore_ascii_case("extlinux") {
+                http_response(
+                    &stream,
+                    "400 Bad Request",
+                    "text/plain",
+                    b"unsupported DTB method",
+                );
+                return;
+            }
+            let Some(v) = manifest.variants.iter().find(|v| v.name == name) else {
                 http_response(
                     &stream,
                     "400 Bad Request",

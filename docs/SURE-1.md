@@ -68,7 +68,7 @@ p2  rootfs  1GiB（镜像内）→ 首启 growroot 扩到整块 eMMC
 ```json
 {
   "standard": "sure-1",
-  "supervisor": "0.5.5",
+  "supervisor": "0.5.6",
   "model": "EXAMPLE-BOARD",
   "model_id": "example-board",
   "kernel": "6.1.x-example",
@@ -217,10 +217,26 @@ SURE-2 的定位：其它 boot chain / 平台（Profile B），以及签名、PI
 }
 ```
 
-- `sure dtb` 和更新页都只读这个清单；没有清单的机型只显示当前 FDT
-- `method` 不是 `extlinux` 的机型拒绝切换（留给 SURE-2 profile）
-- 切换只改 extlinux `FDT` 行，备份 `.bak`，原子替换；OTA 保留当前 FDT
-- 更新页提供同样的切换 + "重启设备"（切换后必须真实重启才生效）
+**生成与位置**：清单由机型构建钩子在打包 p1 时写入
+`/boot/updater/dtb-variants.json`；supervisor、`sure` CLI、OTA 都不生成也不重建它。
+整盘镜像和 boot 镜像都包含该文件；OTA 只保留当前 FDT 行。没有清单的机型可以不提供，
+更新页退回"只显示当前 FDT"。
+
+**字段**：
+
+- `method`：目前只定义 `extlinux`；其它 boot chain（SURE-2）不解析此清单
+- `default`：默认变体名，当前 supervisor 仅作说明，不会自动切换
+- `variants[].name`：标识，`sure dtb <name>` 与 `POST /dtb?name=` 使用
+- `variants[].label`：更新页下拉框显示文本
+- `variants[].path`：相对 `/boot` 的路径，必须以 `/dtb/` 开头，目标文件必须存在
+- `variants[].serial`：`true`/`false` 供更新页提示该变体是否保留串口控制台；
+  省略则不提示
+
+**运行时**：`GET /dtb` 返回 `current`（extlinux 当前 FDT，`FDT`/`fdt` 大小写不敏感）
+与 `variants`；下拉框按 `path == current` 选中。清单缺失或为空时下拉框禁用、返回空
+`variants`。`POST /dtb?name=` 与 `sure dtb <name>` 只改 extlinux 的 FDT 行
+（保留原大小写与缩进），备份 `.bak` 后原子替换，重启生效；未知名字返回 400，
+目标文件不存在时拒绝切换。
 
 ### 8.7 SURE 程序小包
 
