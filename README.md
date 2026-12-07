@@ -76,11 +76,13 @@ sure check                   # 自检
 sure log                     # 最近一次更新日志
 sure prev                    # 恢复上一版 supervisor
 sure version                 # SURE 版本
+sure port                    # 查看更新页端口（默认 8087）
+sure port 8099               # 修改端口（下次进入更新模式生效）
 sure dtb                     # 查看 DTB 变体
 sure dtb <name> [--yes]      # 切换 DTB（重启生效）
 ```
 
-更新页地址：`http://<设备IP>/`（更新模式下）。
+更新页地址：`http://<设备IP>:8087/`（更新模式下）。
 
 ## 断电 / 失败
 

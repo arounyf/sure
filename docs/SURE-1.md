@@ -24,7 +24,7 @@
 | p1 | boot 分区：extlinux、Image、DTB、initrd、`/updater/initrd.img` |
 | p2 | rootfs 分区 |
 | supervisor | p1 里的 updater initramfs，负责启动监督与网页更新 |
-| update mode | supervisor 提供的 Web 更新页 |
+| update mode | supervisor 提供的 Web 更新页，`http://<设备IP>:8087/` |
 | bootcount | 连续启动失败计数（`/boot/updater/bootcount`） |
 | update.request | 请求进入更新模式的标记 |
 | update.inprogress | 升级进行中的标记（断电恢复依据） |
@@ -63,7 +63,7 @@ p2  rootfs  1GiB（镜像内）→ 首启 growroot 扩到整块 eMMC
 ```json
 {
   "standard": "sure-1",
-  "supervisor": "0.4.8",
+  "supervisor": "0.5.0",
   "model": "EXAMPLE-BOARD",
   "model_id": "example-board",
   "kernel": "6.1.x-example",
@@ -189,6 +189,8 @@ SURE-2 的定位：其它 boot chain / 平台（Profile B），以及签名、PI
   `/boot/updater/initrd.img`（保留 `.prev`），写 `sure.json`；supervisor 重启后生效
 - `sure prev`：把 `initrd.img.prev` 恢复为当前 supervisor
 - `sure version`：SURE 版本与 supervisor 版本
+- `sure port`：查看更新页端口；`sure port <端口>` 设置
+  （写 `/boot/updater/web.port`，默认 8087，下次进入更新模式生效）
 - `sure dtb`：显示当前 FDT + 可用变体；`sure dtb <name> [--yes]` 切换
   （只改 extlinux 的 FDT 行，重启生效）
 
@@ -242,7 +244,7 @@ sure-<version>.tar.gz
 - [ ] p2 裸写 + p1 文件级原子替换
 - [ ] supervisor 随包更新，保留 `updater/initrd.img.prev`
 - [ ] `package.json` 带 `supervisor`，页面显示"当前 / 包内"
-- [ ] 安装 `sure` 命令工具箱（status/enter/upgrade/check/log/prev/version/dtb）
+- [ ] 安装 `sure` 命令工具箱（status/enter/upgrade/check/log/prev/version/port/dtb）
 - [ ] SURE 小包 `sure-<version>.tar.gz` + `sure upgrade` 可用
 - [ ] 机型提供 `dtb-variants.json`（可选；没有则只显示当前 FDT）
 - [ ] **不回灌**任何配置（`/etc/example-product`、MAC 文件都不保留）

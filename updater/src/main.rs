@@ -28,6 +28,11 @@ const INPROGRESS: &str = "/boot/updater/update.inprogress";
 const UPDATE_LOG: &str = "/boot/updater/update.log";
 // 连续 3 次没能启动系统就自动进更新模式（正常启动由 boot-ok.service 清零）
 const MAX_BOOT_ATTEMPTS: u32 = 3;
+// Update page port: avoid 80, where a web UI's permanent HTTP->HTTPS 308
+// redirect gets cached by browsers and survives reboots.
+// Override in p1 at /boot/updater/web.port (sure port <port>).
+const WEB_PORT: u16 = 8087;
+const WEB_PORT_FILE: &str = "/boot/updater/web.port";
 const HEAD_SIZE: usize = 1024 * 1024;
 const MAX_UPLOAD: u64 = 800 * 1024 * 1024;
 const LOOP_CTL_GET_FREE: libc::c_ulong = 0x4C82;
@@ -35,6 +40,22 @@ const LOOP_SET_FD: libc::c_ulong = 0x4C00;
 const LOOP_CLR_FD: libc::c_ulong = 0x4C01;
 const UI_HTML: &str = include_str!("ui.html");
 const SUPERVISOR_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn configured_web_port() -> u16 {
+    match fs::read_to_string(WEB_PORT_FILE) {
+        Ok(s) => match s.trim().parse::<u16>() {
+            Ok(p) if p > 0 => p,
+            _ => {
+                print_console(&format!(
+                    "sure: invalid web port {:?}, using {WEB_PORT}",
+                    s.trim()
+                ));
+                WEB_PORT
+            }
+        },
+        Err(_) => WEB_PORT,
+    }
+}
 
 fn mount(src: &str, target: &str, fstype: &str, flags: libc::c_ulong, data: &str) -> bool {
     let c_src = CString::new(src).unwrap();
@@ -1502,13 +1523,14 @@ fn main() {
         want_update = true;
     }
 
+    let web_port = configured_web_port();
     if want_update {
         let device = read_device_info();
         match setup_network() {
             Some(ip) => print_console(&format!("sure: network up at {ip}")),
             None => print_console("sure: network setup failed"),
         }
-        run_updater(80, device);
+        run_updater(web_port, device);
     }
 
     match boot_system() {
@@ -1516,7 +1538,7 @@ fn main() {
         Err(e) => {
             print_console(&format!("sure: boot system failed: {e}"));
             let _ = setup_network();
-            run_updater(80, read_device_info());
+            run_updater(web_port, read_device_info());
         }
     }
 }

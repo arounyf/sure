@@ -7,6 +7,7 @@
 #   sure log       最近一次更新日志
 #   sure prev      恢复上一版 supervisor
 #   sure version   SURE 版本
+#   sure port     查看/设置更新页端口（默认 8087）
 set -eu
 
 BOOT=/boot
@@ -43,6 +44,8 @@ sure_version() {
 cmd_status() {
     echo "SURE-1"
     echo "supervisor: $(sure_version)"
+    p=$(cat "$UPD/web.port" 2>/dev/null || true)
+    echo "web port:   ${p:-8087 (默认)}"
     echo "device:     $(json $DEVICE_JSON model_id) · $(json $DEVICE_JSON kernel) · $(json $DEVICE_JSON build_id)"
     if [ -f "$PKG" ]; then
         echo "package:    $(json "$PKG" model_id) · $(json "$PKG" kernel) · $(json "$PKG" build_id)"
@@ -204,6 +207,32 @@ cmd_version() {
     echo "SURE-1 supervisor $(sure_version)"
 }
 
+cmd_port() {
+    cur=$(cat "$UPD/web.port" 2>/dev/null || true)
+    if [ $# -eq 0 ]; then
+        if [ -n "$cur" ]; then
+            echo "更新页端口: $cur（$UPD/web.port）"
+        else
+            echo "更新页端口: 8087（默认，未设置 $UPD/web.port）"
+        fi
+        echo "修改: sure port <1-65535>（下次进入更新模式生效）"
+        return 0
+    fi
+    need_root
+    p=$1
+    case "$p" in
+        ''|*[!0-9]*|0*) echo "端口必须是 1-65535 的数字: $p" >&2; exit 1 ;;
+    esac
+    [ "$p" -le 65535 ] || { echo "端口超出范围: $p" >&2; exit 1; }
+    printf '%s\n' "$p" > "$UPD/.web.port.tmp"
+    mv -f "$UPD/.web.port.tmp" "$UPD/web.port"
+    sync
+    echo "更新页端口已设为 $p（下次进入更新模式生效）"
+    if [ "$p" = 80 ]; then
+        echo "警告: 80 端口可能被 one-kvm 的 HTTP→HTTPS 308 重定向缓存污染，不建议" >&2
+    fi
+}
+
 dtb_status() {
     python3 - "$DTB_MANIFEST" "$CONF" <<'PY'
 import json, os, re, sys
@@ -289,6 +318,7 @@ case "${1:-help}" in
     log)     cmd_log ;;
     prev)    cmd_prev ;;
     version) cmd_version ;;
+    port)    shift; cmd_port "$@" ;;
     dtb)     shift; case "${1:-status}" in status) dtb_status ;; *) dtb_set "$@" ;; esac ;;
     *)
         cat <<'EOF'
@@ -300,6 +330,7 @@ case "${1:-help}" in
   log       最近一次更新日志
   prev      恢复上一版 supervisor
   version   SURE 版本
+  port [<端口>]  查看/设置更新页端口（默认 8087）
   dtb [status|<name>]  查看/切换 DTB 变体（--yes 跳过确认）
 EOF
         ;;
