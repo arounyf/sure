@@ -520,30 +520,30 @@ struct Part {
 
 fn parse_gpt(buf: &[u8]) -> Result<(Part, Part), String> {
     if buf.len() < 1024 {
-        return Err("镜像头不完整".into());
+        return Err("image header is incomplete".into());
     }
     if buf[510] != 0x55 || buf[511] != 0xAA {
-        return Err("不是磁盘镜像（无 MBR 保护签名）".into());
+        return Err("not a disk image (no MBR protective signature)".into());
     }
     if &buf[512..520] != b"EFI PART" {
-        return Err("不是磁盘镜像（无 GPT 头）".into());
+        return Err("not a disk image (no GPT header)".into());
     }
     let entry_lba = u64::from_le_bytes(buf[512 + 72..512 + 80].try_into().unwrap());
     let num = u32::from_le_bytes(buf[512 + 80..512 + 84].try_into().unwrap()) as usize;
     let esz = u32::from_le_bytes(buf[512 + 84..512 + 88].try_into().unwrap()) as usize;
     if num < 2 || !(128..=4096).contains(&esz) {
-        return Err(format!("GPT 分区表异常（{num} 项，每项 {esz} 字节）"));
+        return Err(format!("invalid GPT partition table ({num} entries, {esz} bytes each)"));
     }
     let base = (entry_lba as usize) * 512;
     if base + 2 * esz > buf.len() {
-        return Err("GPT 分区表超出镜像头范围".into());
+        return Err("GPT partition table exceeds the image header region".into());
     }
     let part = |i: usize| -> Result<Part, String> {
         let off = base + i * esz;
         let first = u64::from_le_bytes(buf[off + 32..off + 40].try_into().unwrap());
         let last = u64::from_le_bytes(buf[off + 40..off + 48].try_into().unwrap());
         if first == 0 || last < first {
-            return Err(format!("分区 {} 不存在或无效", i + 1));
+            return Err(format!("partition {} does not exist or is invalid", i + 1));
         }
         Ok(Part {
             start: first * 512,
@@ -559,7 +559,7 @@ fn live_gpt() -> Result<(Part, Part), String> {
         .and_then(|s| s.trim().parse::<u64>().ok())
         .unwrap_or(0);
     if lbs != 512 {
-        return Err(format!("eMMC 逻辑扇区为 {lbs}，只支持 512"));
+        return Err(format!("eMMC logical sector size is {lbs}; only 512 is supported"));
     }
     let mut f = File::open(DISK_DEV).map_err(|e| format!("open {DISK_DEV}: {e}"))?;
     let mut buf = vec![0u8; HEAD_SIZE];
@@ -595,7 +595,7 @@ fn json_get_str(text: &str, key: &str) -> Option<String> {
 
 fn read_package_meta(path: &Path) -> Result<PackageMeta, String> {
     let text = fs::read_to_string(path)
-        .map_err(|e| format!("读取升级包元数据失败 {}: {e}", path.display()))?;
+        .map_err(|e| format!("failed to read package metadata {}: {e}", path.display()))?;
     Ok(PackageMeta {
         standard: json_get_str(&text, "standard").unwrap_or_default(),
         model_id: json_get_str(&text, "model_id").unwrap_or_default(),
@@ -629,16 +629,16 @@ fn validate_p1_stage(path: &str, device_model: Option<&str>) -> Result<PackageMe
     let res = (|| -> Result<PackageMeta, String> {
         let pkg_path = Path::new(P1IMG).join("updater/package.json");
         let meta = read_package_meta(&pkg_path)
-            .map_err(|_| "不是 SURE-1 整盘包（缺 updater/package.json）".to_string())?;
+            .map_err(|_| "not a SURE-1 full image (missing updater/package.json)".to_string())?;
         if !meta.standard.starts_with("sure-1") {
-            return Err(format!("不是 SURE-1 升级包（standard={:?}）", meta.standard));
+            return Err(format!("not a SURE-1 package (standard={:?})", meta.standard));
         }
         if meta.model_id.is_empty() {
-            return Err("升级包缺 model_id".into());
+            return Err("package is missing model_id".into());
         }
         if let Some(dm) = device_model {
             if !dm.is_empty() && meta.model_id != dm {
-                return Err(format!("机型不匹配：升级包 {} / 设备 {}", meta.model_id, dm));
+                return Err(format!("model mismatch: package {} / device {}", meta.model_id, dm));
             }
         }
         Ok(meta)
@@ -721,14 +721,14 @@ fn current_fdt() -> Option<String> {
 
 fn switch_fdt(path: &str) -> Result<(), String> {
     if !path.starts_with("/dtb/") {
-        return Err("非法的 DTB 路径".into());
+        return Err("invalid DTB path".into());
     }
     let file = Path::new("/boot").join(path.trim_start_matches('/'));
     if !file.is_file() {
-        return Err(format!("DTB 不存在: {}", file.display()));
+        return Err(format!("DTB does not exist: {}", file.display()));
     }
     let conf = Path::new("/boot/extlinux/extlinux.conf");
-    let text = fs::read_to_string(conf).map_err(|e| format!("读 extlinux 失败: {e}"))?;
+    let text = fs::read_to_string(conf).map_err(|e| format!("failed to read extlinux: {e}"))?;
     let mut out = String::new();
     let mut done = false;
     for line in text.lines() {
@@ -742,12 +742,12 @@ fn switch_fdt(path: &str) -> Result<(), String> {
         }
     }
     if !done {
-        return Err("extlinux 里没有 FDT 行".into());
+        return Err("no FDT line in extlinux".into());
     }
     let _ = fs::copy(conf, "/boot/extlinux/extlinux.conf.bak");
     let tmp = Path::new("/boot/extlinux/extlinux.conf.tmp");
-    fs::write(tmp, out).map_err(|e| format!("写 extlinux 失败: {e}"))?;
-    fs::rename(tmp, conf).map_err(|e| format!("替换 extlinux 失败: {e}"))?;
+    fs::write(tmp, out).map_err(|e| format!("failed to write extlinux: {e}"))?;
+    fs::rename(tmp, conf).map_err(|e| format!("failed to replace extlinux: {e}"))?;
     sync_blocks();
     Ok(())
 }
@@ -802,7 +802,7 @@ impl<'a> Router<'a> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
-                    "p1 布局不一致：镜像 {}B@{} / 设备 {}B@{}",
+                    "p1 layout mismatch: image {}B@{} / device {}B@{}",
                     ip1.size, ip1.start, lp1.size, lp1.start
                 ),
             ));
@@ -810,13 +810,13 @@ impl<'a> Router<'a> {
         if ip2.start != lp2.start {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("p2 起始不一致：镜像 {} / 设备 {}", ip2.start, lp2.start),
+                format!("p2 start mismatch: image {} / device {}", ip2.start, lp2.start),
             ));
         }
         if ip2.size > lp2.size {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("升级包 p2（{}B）大于设备 p2（{}B）", ip2.size, lp2.size),
+                format!("package p2 ({}B) is larger than device p2 ({}B)", ip2.size, lp2.size),
             ));
         }
         self.p1_start = ip1.start;
@@ -827,7 +827,7 @@ impl<'a> Router<'a> {
             .apply_total
             .store(ip1.size + ip2.size, Ordering::Relaxed);
         print_console(&format!(
-            "updater: 镜像校验通过 p1={}MiB p2={}MiB（设备 p2={}MiB）",
+            "updater: image layout verified p1={}MiB p2={}MiB (device p2={}MiB)",
             ip1.size / 1048576,
             ip2.size / 1048576,
             lp2.size / 1048576
@@ -857,7 +857,7 @@ impl<'a> Router<'a> {
                     meta.model_id, meta.kernel, meta.build_id, meta.supervisor
                 ));
                 print_console(&format!(
-                    "updater: 升级包校验通过 {} {} {} supervisor={}",
+                    "updater: package verified {} {} {} supervisor={}",
                     meta.model_id, meta.kernel, meta.build_id, meta.supervisor
                 ));
                 Ok(())
@@ -924,10 +924,10 @@ impl<'a> Router<'a> {
         let need_p1 = self.p1_end - self.p1_start;
         let need_p2 = self.p2_end - self.p2_start;
         if self.wrote_p1 != need_p1 {
-            return Err(format!("p1 写入不完整：{}/{} 字节", self.wrote_p1, need_p1));
+            return Err(format!("p1 write incomplete: {}/{} bytes", self.wrote_p1, need_p1));
         }
         if self.wrote_p2 != need_p2 {
-            return Err(format!("p2 写入不完整：{}/{} 字节", self.wrote_p2, need_p2));
+            return Err(format!("p2 write incomplete: {}/{} bytes", self.wrote_p2, need_p2));
         }
         let _ = self.p1.sync_all();
         let _ = self.p2.sync_all();
@@ -983,7 +983,7 @@ fn flash_image(st: &State, device: Option<&DeviceInfo>) -> Result<(), String> {
             if let Some(msg) = router.fail.take() {
                 return Err(msg);
             }
-            return Err(format!("xz 解压失败: {e}"));
+            return Err(format!("xz decompression failed: {e}"));
         }
     }
     router.finish()
@@ -1095,7 +1095,7 @@ fn update_boot_files() -> Result<(), String> {
         let prev = Path::new(BOOT_DIR).join("updater/initrd.img.prev");
         let _ = fs::remove_file(&prev);
         if let Err(e) = fs::copy(&live_initrd, &prev) {
-            print_console(&format!("updater: 保留旧 supervisor 失败: {e}"));
+            print_console(&format!("updater: failed to keep the old supervisor: {e}"));
         }
     }
 
@@ -1103,10 +1103,10 @@ fn update_boot_files() -> Result<(), String> {
     let res = (|| -> Result<(), String> {
         let src = Path::new(P1IMG);
         if !src.join("extlinux/extlinux.conf").is_file() {
-            return Err("p1 镜像里没有 extlinux.conf".into());
+            return Err("extlinux.conf is missing from the p1 image".into());
         }
         if !src.join("updater/initrd.img").is_file() {
-            return Err("p1 镜像里没有 updater/initrd.img".into());
+            return Err("updater/initrd.img is missing from the p1 image".into());
         }
         copy_tree_atomic(src, Path::new(BOOT_DIR)).map_err(|e| format!("copy p1: {e}"))?;
         // supervisor 最后再原子替换一次：中途断电时旧 supervisor 仍然完好
@@ -1125,8 +1125,8 @@ fn update_boot_files() -> Result<(), String> {
     if let Some(fdt) = old_fdt {
         let rel = fdt.trim_start_matches('/');
         if Path::new(BOOT_DIR).join(rel).exists() {
-            rewrite_fdt(&conf, &fdt).map_err(|e| format!("保留 FDT 失败: {e}"))?;
-            print_console(&format!("updater: 保留 FDT {fdt}"));
+            rewrite_fdt(&conf, &fdt).map_err(|e| format!("failed to keep FDT: {e}"))?;
+            print_console(&format!("updater: keeping FDT {fdt}"));
         }
     }
     write_count(0);
@@ -1135,7 +1135,7 @@ fn update_boot_files() -> Result<(), String> {
 
 fn apply_image(st: &State) -> Result<(), String> {
     if !Path::new(FW_PATH).exists() {
-        return Err("没有升级包".into());
+        return Err("no firmware package".into());
     }
     // 只读旧 rootfs 取机型信息做校验；不备份、不回灌任何配置
     st.set_phase("preparing");
@@ -1151,17 +1151,17 @@ fn apply_image(st: &State) -> Result<(), String> {
     fs::write(INPROGRESS, "1").map_err(|e| format!("write marker: {e}"))?;
     sync_blocks();
     log_update("writing (update.inprogress set)");
-    print_console("updater: 开始写盘（update.inprogress 已置位）");
+    print_console("updater: writing (update.inprogress set)");
 
     st.set_phase("flashing");
     flash_image(st, device.as_ref())?;
     log_update("partitions written");
-    print_console("updater: 分区写入完成");
+    print_console("updater: partitions written");
 
     st.set_phase("bootfiles");
     update_boot_files()?;
     log_update("boot files updated");
-    print_console("updater: boot 分区文件更新完成");
+    print_console("updater: boot files updated");
 
     let _ = fs::remove_file(INPROGRESS);
     write_count(0);
@@ -1170,7 +1170,7 @@ fn apply_image(st: &State) -> Result<(), String> {
     log_update("done");
     sync_blocks();
     st.set_phase("done");
-    print_console("updater: 更新完成，准备重启");
+    print_console("updater: update complete, rebooting");
     Ok(())
 }
 
@@ -1456,7 +1456,7 @@ fn handle_conn(mut stream: TcpStream, st: Arc<State>, listener_ip: String) {
                     log_update(&format!("error: {e}"));
                     st.busy.store(false, Ordering::SeqCst);
                     st.set_phase(&format!("error: {e}"));
-                    print_console(&format!("updater: 更新失败: {e}"));
+                    print_console(&format!("updater: update failed: {e}"));
                     http_response(&stream, "500 Internal Server Error", "text/plain", e.as_bytes());
                 }
             }

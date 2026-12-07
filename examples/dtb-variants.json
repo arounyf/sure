@@ -4,13 +4,13 @@
   "variants": [
     {
       "name": "standard",
-      "label": "标准 DTB（串口可用）",
+      "label": "Standard DTB (serial available)",
       "path": "/dtb/rockchip/example-board.dtb",
       "serial": true
     },
     {
       "name": "peripheral",
-      "label": "外设 DTB（OTG+i2c，串口不可用）",
+      "label": "Peripheral DTB (OTG+i2c, serial unavailable)",
       "path": "/dtb/rockchip/example-board-peripheral.dtb",
       "serial": false
     }

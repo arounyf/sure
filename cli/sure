@@ -1,13 +1,13 @@
 #!/bin/sh
-# SURE-1 命令工具箱
+# SURE-1 command toolbox
 #
-#   sure status    设备/包/supervisor 状态
-#   sure enter     进入更新模式（--no-reboot 只置标记）
-#   sure check     自检
-#   sure log       最近一次更新日志
-#   sure prev      恢复上一版 supervisor
-#   sure version   SURE 版本
-#   sure port     查看/设置更新页端口（默认 8087）
+#   sure status    device/package/supervisor status
+#   sure enter     enter update mode (--no-reboot only sets the flag)
+#   sure check     self-check
+#   sure log       last update log
+#   sure prev      restore the previous supervisor
+#   sure version   SURE version
+#   sure port      show/set the update page port (default 8087)
 set -eu
 
 BOOT=/boot
@@ -17,9 +17,9 @@ COUNT=$UPD/bootcount
 REQ=$UPD/update.request
 INPROG=$UPD/update.inprogress
 LOG=$UPD/update.log
-DEVICE_JSON=${DEVICE_JSON:-/usr/lib/sure/device.json}
 DTB_MANIFEST=$UPD/dtb-variants.json
 CONF=$BOOT/extlinux/extlinux.conf
+DEVICE_JSON=${DEVICE_JSON:-/usr/lib/sure/device.json}
 
 json() {
     if [ ! -f "$1" ]; then
@@ -30,7 +30,7 @@ json() {
 }
 
 need_root() {
-    [ "$(id -u)" = 0 ] || { echo "需要 root" >&2; exit 1; }
+    [ "$(id -u)" = 0 ] || { echo "must be run as root" >&2; exit 1; }
 }
 
 sure_version() {
@@ -45,21 +45,21 @@ cmd_status() {
     echo "SURE-1"
     echo "supervisor: $(sure_version)"
     p=$(cat "$UPD/web.port" 2>/dev/null || true)
-    echo "web port:   ${p:-8087 (默认)}"
+    echo "web port:   ${p:-8087 (default)}"
     echo "device:     $(json $DEVICE_JSON model_id) · $(json $DEVICE_JSON kernel) · $(json $DEVICE_JSON build_id)"
     if [ -f "$PKG" ]; then
         echo "package:    $(json "$PKG" model_id) · $(json "$PKG" kernel) · $(json "$PKG" build_id)"
     else
-        echo "package:    (p1 里没有 package.json)"
+        echo "package:    (no package.json in p1)"
     fi
     echo "bootcount:  $(cat "$COUNT" 2>/dev/null || echo -)"
     if [ -f "$REQ" ]; then
-        echo "update:     requested（重启进更新模式）"
+        echo "update:     requested (will enter update mode on reboot)"
     else
         echo "update:     normal"
     fi
     if [ -f "$INPROG" ]; then
-        echo "inprogress: yes（下次启动停在更新模式）"
+        echo "inprogress: yes (will stay in update mode on next boot)"
     fi
     if [ -f "$LOG" ]; then
         echo "--- last update"
@@ -72,11 +72,11 @@ cmd_enter() {
     mkdir -p "$UPD"
     touch "$REQ"
     sync
-    echo "已置位 $REQ"
+    echo "set $REQ"
     if [ "${1:-}" = "--no-reboot" ]; then
-        echo "重启后进入更新模式"
+        echo "update mode will be entered after reboot"
     else
-        echo "2 秒后重启进入更新模式…"
+        echo "rebooting into update mode in 2 seconds..."
         sleep 2
         reboot
     fi
@@ -85,31 +85,31 @@ cmd_enter() {
 cmd_upgrade() {
     need_root
     pkg=${1:-}
-    [ -n "$pkg" ] || { echo "用法: sure upgrade <sure-*.tar.gz>" >&2; exit 1; }
-    [ -f "$pkg" ] || { echo "文件不存在: $pkg" >&2; exit 1; }
+    [ -n "$pkg" ] || { echo "usage: sure upgrade <sure-*.tar.gz>" >&2; exit 1; }
+    [ -f "$pkg" ] || { echo "file not found: $pkg" >&2; exit 1; }
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT INT TERM
-    tar -xzf "$pkg" -C "$tmp" || { echo "解包失败" >&2; exit 1; }
-    [ -f "$tmp/manifest.json" ] || { echo "包缺 manifest.json" >&2; exit 1; }
+    tar -xzf "$pkg" -C "$tmp" || { echo "failed to unpack" >&2; exit 1; }
+    [ -f "$tmp/manifest.json" ] || { echo "package is missing manifest.json" >&2; exit 1; }
     info=$(python3 - "$tmp" <<'PY'
 import hashlib, json, os, sys
 root = sys.argv[1]
 m = json.load(open(os.path.join(root, "manifest.json"), encoding="utf-8"))
 if m.get("standard") != "sure-1":
-    sys.exit("不是 SURE-1 包")
+    sys.exit("not a SURE-1 package")
 for rel, meta in m.get("files", {}).items():
     p = os.path.join(root, rel)
     if not os.path.isfile(p):
-        sys.exit(f"缺文件: {rel}")
+        sys.exit(f"missing file: {rel}")
     if hashlib.sha256(open(p, "rb").read()).hexdigest() != meta.get("sha256"):
-        sys.exit(f"sha256 不符: {rel}")
+        sys.exit(f"sha256 mismatch: {rel}")
 print(m.get("version", ""))
 print(m.get("built_at", ""))
 PY
 ) || exit 1
     version=$(printf '%s\n' "$info" | sed -n '1p')
     built=$(printf '%s\n' "$info" | sed -n '2p')
-    [ -n "$version" ] || { echo "manifest 缺 version" >&2; exit 1; }
+    [ -n "$version" ] || { echo "manifest is missing version" >&2; exit 1; }
     if [ -s "$UPD/initrd.img" ]; then
         cp -f "$UPD/initrd.img" "$UPD/initrd.img.prev"
     fi
@@ -130,54 +130,54 @@ PY
 EOF
     mv -f "$UPD/sure.json.tmp" "$UPD/sure.json"
     sync
-    echo "SURE 程序已更新到 $version"
-    echo "CLI 立即生效；supervisor 重启后生效"
+    echo "SURE program updated to $version"
+    echo "CLI is effective immediately; supervisor takes effect after reboot"
 }
 
 cmd_check() {
     rc=0
     if grep -q ' /boot ' /proc/mounts; then
-        echo "OK   /boot 已挂载"
+        echo "OK   /boot is mounted"
     else
-        echo "FAIL /boot 未挂载"
+        echo "FAIL /boot is not mounted"
         rc=1
     fi
     if [ -s "$UPD/initrd.img" ]; then
-        echo "OK   supervisor initrd 存在"
+        echo "OK   supervisor initrd exists"
     else
-        echo "FAIL 缺 supervisor initrd"
+        echo "FAIL supervisor initrd is missing"
         rc=1
     fi
     if [ -f "$PKG" ]; then
         if [ "$(json "$PKG" standard)" = "sure-1" ]; then
             echo "OK   package.json standard=sure-1"
         else
-            echo "FAIL package.json standard 不对"
+            echo "FAIL package.json standard is wrong"
             rc=1
         fi
     else
-        echo "FAIL 缺 package.json"
+        echo "FAIL package.json is missing"
         rc=1
     fi
     if grep -qiE '^[[:space:]]*initrd[[:space:]]+/updater/initrd.img' "$BOOT/extlinux/extlinux.conf" 2>/dev/null; then
-        echo "OK   extlinux INITRD 指向 supervisor"
+        echo "OK   extlinux INITRD points to the supervisor"
     else
-        echo "FAIL extlinux INITRD 不对"
+        echo "FAIL extlinux INITRD is wrong"
         rc=1
     fi
     if [ -f "$COUNT" ]; then
         echo "OK   bootcount=$(cat "$COUNT")"
     else
-        echo "FAIL 缺 bootcount"
+        echo "FAIL bootcount is missing"
         rc=1
     fi
     if [ -f /var/lib/growroot.done ]; then
-        echo "OK   growroot 已完成"
+        echo "OK   growroot completed"
     else
-        echo "WARN growroot 未完成"
+        echo "WARN growroot not completed"
     fi
     if [ -f "$INPROG" ]; then
-        echo "WARN update.inprogress 存在（下次启动进更新模式）"
+        echo "WARN update.inprogress exists (next boot will enter update mode)"
     fi
     df -h / | tail -1
     exit $rc
@@ -187,20 +187,20 @@ cmd_log() {
     if [ -f "$LOG" ]; then
         tail -n 100 "$LOG"
     else
-        echo "没有更新日志（还没用 0.3.0+ supervisor 升级过）"
+        echo "no update log yet (no 0.3.0+ supervisor upgrade has run)"
     fi
 }
 
 cmd_prev() {
     need_root
     if [ ! -s "$UPD/initrd.img.prev" ]; then
-        echo "没有 initrd.img.prev" >&2
+        echo "no initrd.img.prev" >&2
         exit 1
     fi
     cp -f "$UPD/initrd.img.prev" "$UPD/.initrd.img.tmp"
     mv -f "$UPD/.initrd.img.tmp" "$UPD/initrd.img"
     sync
-    echo "已恢复上一版 supervisor，重启后生效"
+    echo "restored the previous supervisor; effective after reboot"
 }
 
 cmd_version() {
@@ -211,25 +211,25 @@ cmd_port() {
     cur=$(cat "$UPD/web.port" 2>/dev/null || true)
     if [ $# -eq 0 ]; then
         if [ -n "$cur" ]; then
-            echo "更新页端口: $cur（$UPD/web.port）"
+            echo "update page port: $cur ($UPD/web.port)"
         else
-            echo "更新页端口: 8087（默认，未设置 $UPD/web.port）"
+            echo "update page port: 8087 (default, $UPD/web.port not set)"
         fi
-        echo "修改: sure port <1-65535>（下次进入更新模式生效）"
+        echo "change: sure port <1-65535> (effective next time update mode is entered)"
         return 0
     fi
     need_root
     p=$1
     case "$p" in
-        ''|*[!0-9]*|0*) echo "端口必须是 1-65535 的数字: $p" >&2; exit 1 ;;
+        ''|*[!0-9]*|0*) echo "port must be a number 1-65535: $p" >&2; exit 1 ;;
     esac
-    [ "$p" -le 65535 ] || { echo "端口超出范围: $p" >&2; exit 1; }
+    [ "$p" -le 65535 ] || { echo "port out of range: $p" >&2; exit 1; }
     printf '%s\n' "$p" > "$UPD/.web.port.tmp"
     mv -f "$UPD/.web.port.tmp" "$UPD/web.port"
     sync
-    echo "更新页端口已设为 $p（下次进入更新模式生效）"
+    echo "update page port set to $p (effective next time update mode is entered)"
     if [ "$p" = 80 ]; then
-        echo "警告: 80 端口可能被 one-kvm 的 HTTP→HTTPS 308 重定向缓存污染，不建议" >&2
+        echo "warning: port 80 may be polluted by one-kvm's cached HTTP->HTTPS 308 redirect; not recommended" >&2
     fi
 }
 
@@ -245,16 +245,16 @@ try:
         cur = mm.group(1)
 except OSError:
     pass
-print("当前 FDT:", cur)
+print("Current FDT:", cur)
 if not os.path.isfile(manifest):
-    print("本机型没有 DTB 变体清单（只显示当前 FDT）")
+    print("no DTB variant manifest for this model (showing current FDT only)")
     sys.exit(0)
 try:
     data = json.load(open(manifest, encoding="utf-8"))
 except Exception as e:
-    print("清单解析失败:", e)
+    print("manifest parse failed:", e)
     sys.exit(1)
-print("可用变体:")
+print("Available variants:")
 for v in data.get("variants", []):
     mark = "*" if v.get("path") == cur else " "
     print(f" {mark} {v.get('name')}  {v.get('label', '')}  {v.get('path')}")
@@ -264,41 +264,41 @@ PY
 dtb_set() {
     need_root
     name=${1:-}
-    [ -n "$name" ] || { echo "用法: sure dtb <name> [--yes]" >&2; exit 1; }
+    [ -n "$name" ] || { echo "usage: sure dtb <name> [--yes]" >&2; exit 1; }
     info=$(python3 - "$DTB_MANIFEST" "$name" <<'PY'
 import json, os, sys
 manifest, name = sys.argv[1], sys.argv[2]
 if not os.path.isfile(manifest):
-    sys.exit("本机型没有 DTB 变体清单")
+    sys.exit("no DTB variant manifest for this model")
 data = json.load(open(manifest, encoding="utf-8"))
 for v in data.get("variants", []):
     if v.get("name") == name:
         print(v.get("path", ""))
         print(v.get("label", ""))
         sys.exit(0)
-sys.exit(f"没有这个变体: {name}")
+sys.exit(f"no such variant: {name}")
 PY
 ) || exit 1
     path=$(printf '%s\n' "$info" | sed -n '1p')
     label=$(printf '%s\n' "$info" | sed -n '2p')
-    [ -n "$path" ] || { echo "变体路径为空" >&2; exit 1; }
+    [ -n "$path" ] || { echo "variant path is empty" >&2; exit 1; }
     case "$path" in
         /dtb/*) ;;
-        *) echo "非法的 DTB 路径: $path" >&2; exit 1 ;;
+        *) echo "invalid DTB path: $path" >&2; exit 1 ;;
     esac
     file="$BOOT$path"
-    [ -f "$file" ] || { echo "目标 DTB 不存在: $file" >&2; exit 1; }
+    [ -f "$file" ] || { echo "target DTB does not exist: $file" >&2; exit 1; }
     if [ "${2:-}" != "--yes" ]; then
-        printf '切换 FDT 到 %s（%s）？[y/N] ' "$name" "$label"
+        printf 'switch FDT to %s (%s)? [y/N] ' "$name" "$label"
         read ans || ans=""
         case "$ans" in
             y|Y|yes|YES) ;;
-            *) echo "已取消"; exit 1 ;;
+            *) echo "cancelled"; exit 1 ;;
         esac
     fi
     cp -f "$CONF" "$CONF.bak"
     tmp="$CONF.tmp.$$"
-    # 保留原文件里 FDT/fdt 的大小写和缩进（RK3588 的 extlinux 用小写 fdt）
+    # Keep the original FDT/fdt case and indentation (RK3588 extlinux uses lowercase fdt)
     if ! awk -v p="$path" '
         BEGIN { done = 0 }
         match($0, /^[ \t]*[Ff][Dd][Tt][ \t]+/) {
@@ -310,18 +310,18 @@ PY
         END { if (!done) exit 2 }
     ' "$CONF" > "$tmp"; then
         rm -f "$tmp"
-        echo "FDT 行替换失败" >&2
+        echo "failed to replace the FDT line" >&2
         exit 1
     fi
     if ! grep -qi "fdt $path" "$tmp"; then
         rm -f "$tmp"
-        echo "FDT 行替换失败" >&2
+        echo "failed to replace the FDT line" >&2
         exit 1
     fi
     mv -f "$tmp" "$CONF"
     sync
-    echo "已切换 FDT -> $path（$label）"
-    echo "重启后生效"
+    echo "switched FDT -> $path ($label)"
+    echo "effective after reboot"
 }
 
 case "${1:-help}" in
@@ -336,16 +336,16 @@ case "${1:-help}" in
     dtb)     shift; case "${1:-status}" in status) dtb_status ;; *) dtb_set "$@" ;; esac ;;
     *)
         cat <<'EOF'
-用法: sure <命令>
-  status    设备/包/supervisor 状态
-  enter     进入更新模式（--no-reboot 只置标记）
-  upgrade <file>  系统内升级 SURE 程序（CLI + supervisor + 页面）
-  check     自检
-  log       最近一次更新日志
-  prev      恢复上一版 supervisor
-  version   SURE 版本
-  port [<端口>]  查看/设置更新页端口（默认 8087）
-  dtb [status|<name>]  查看/切换 DTB 变体（--yes 跳过确认）
+usage: sure <command>
+  status    device/package/supervisor status
+  enter     enter update mode (--no-reboot only sets the flag)
+  upgrade <file>  upgrade the SURE program in-system (CLI + supervisor + page)
+  check     self-check
+  log       last update log
+  prev      restore the previous supervisor
+  version   SURE version
+  port [<port>]  show/set the update page port (default 8087)
+  dtb [status|<name>]  show/switch DTB variant (--yes skips confirmation)
 EOF
         ;;
 esac
