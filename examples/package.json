@@ -1,6 +1,6 @@
 {
   "standard": "sure-1",
-  "supervisor": "0.4.5",
+  "supervisor": "0.4.6",
   "model": "EXAMPLE-BOARD",
   "model_id": "example-board",
   "kernel": "6.1.x-example",

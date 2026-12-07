@@ -63,7 +63,7 @@ p2  rootfs  1GiB（镜像内）→ 首启 growroot 扩到整块 eMMC
 ```json
 {
   "standard": "sure-1",
-  "supervisor": "0.4.5",
+  "supervisor": "0.4.6",
   "model": "EXAMPLE-BOARD",
   "model_id": "example-board",
   "kernel": "6.1.x-example",
