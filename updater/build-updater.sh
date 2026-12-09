@@ -1,18 +1,18 @@
 #!/bin/bash
-# 交叉编译 sure-updater（静态 glibc，aarch64）并打包 initramfs
-# 需要 aarch64-linux-gnu 工具链：./build-updater.sh
+# 交叉编译 okvm-updater（静态 glibc，aarch64）并打包 initramfs
+# 在构建机 test-612 上运行：./build-updater.sh
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-OUT_DIR=${OUT_DIR:-$HERE/out}
-export PATH="$PATH:$HOME/.cargo/bin"
+OUT_DIR=${OUT_DIR:-/root/updater-out}
+export PATH="$PATH:/root/.cargo/bin"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
 export RUSTFLAGS="-C target-feature=+crt-static"
 
 cd "$HERE"
 cargo build --release --target aarch64-unknown-linux-gnu
 
-BIN="target/aarch64-unknown-linux-gnu/release/sure-updater"
+BIN="target/aarch64-unknown-linux-gnu/release/okvm-updater"
 [ -f "$BIN" ] || { echo "缺少 $BIN"; exit 1; }
 file "$BIN"
 

@@ -14,9 +14,111 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-const DISK_DEV: &str = "/dev/mmcblk0";
-const BOOT_DEV: &str = "/dev/mmcblk0p1";
-const ROOT_DEV: &str = "/dev/mmcblk0p2";
+// 磁盘设备：编译期可用 SURE_DISK 指定（如 /dev/mmcblk1）；未指定时自动探测。
+// OEC 的 eMMC 是 /dev/mmcblk0，Rock 3C 的 SD 卡是 /dev/mmcblk1。
+const SURE_DISK: Option<&str> = option_env!("SURE_DISK");
+// 分区号编译期由 SURE_BOOT_PART / SURE_ROOT_PART 决定（默认 1/2，兼容 OEC）。
+// RK3588 厂商布局：uboot=1 / recovery=2 / boot=3 / rootfs=4。
+const SURE_BOOT_PART: Option<&str> = option_env!("SURE_BOOT_PART");
+const SURE_ROOT_PART: Option<&str> = option_env!("SURE_ROOT_PART");
+
+fn cfg_part(v: Option<&str>, dflt: u32) -> u32 {
+    v.and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(dflt)
+}
+fn boot_part() -> u32 {
+    cfg_part(SURE_BOOT_PART, 1)
+}
+fn root_part() -> u32 {
+    cfg_part(SURE_ROOT_PART, 2)
+}
+
+// /dev/mmcblk1p2 -> /dev/mmcblk1；/dev/sda2 -> /dev/sda
+fn strip_partition(dev: &str) -> String {
+    if let Some(i) = dev.rfind('p') {
+        let tail = &dev[i + 1..];
+        if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) {
+            return dev[..i].to_string();
+        }
+    }
+    dev.trim_end_matches(|c: char| c.is_ascii_digit()).to_string()
+}
+
+fn detect_disk() -> Option<String> {
+    // 1) 已挂载的 /boot（supervisor 启动早期把 p1 挂到 /boot）
+    if let Ok(mounts) = fs::read_to_string("/proc/mounts") {
+        for line in mounts.lines() {
+            let mut it = line.split_whitespace();
+            let (src, mnt) = match (it.next(), it.next()) {
+                (Some(a), Some(b)) => (a, b),
+                _ => continue,
+            };
+            if mnt == "/boot" && src.starts_with("/dev/") {
+                return Some(strip_partition(src));
+            }
+        }
+    }
+    // 2) 扫描 /dev/mmcblk*，挑出带 root 分区的磁盘
+    let suffix = format!("p{}", root_part());
+    let mut found: Vec<String> = Vec::new();
+    if let Ok(rd) = fs::read_dir("/dev") {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with("mmcblk")
+                && !name.contains('p')
+                && Path::new(&format!("/dev/{name}{suffix}")).exists()
+            {
+                found.push(format!("/dev/{name}"));
+            }
+        }
+    }
+    found.sort();
+    found.into_iter().next()
+}
+
+fn disk_dev() -> String {
+    if let Some(d) = SURE_DISK {
+        let d = d.trim();
+        if !d.is_empty() {
+            return d.to_string();
+        }
+    }
+    detect_disk().unwrap_or_else(|| "/dev/mmcblk0".to_string())
+}
+
+// SD/eMMC 的 dwmmc 探测可能晚于 /init 几十毫秒（Rock 3C 实测），
+// 挂载前轮询等待分区节点出现。
+fn wait_for_disk(timeout_ms: u64) -> Option<String> {
+    let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms);
+    loop {
+        if let Some(d) = detect_disk() {
+            let part = format!("{d}p{}", root_part());
+            if Path::new(&part).exists() {
+                return Some(d);
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn disk_name() -> String {
+    disk_dev()
+        .rsplit('/')
+        .next()
+        .unwrap_or("mmcblk0")
+        .to_string()
+}
+
+fn boot_dev() -> String {
+    format!("{}p{}", disk_dev(), boot_part())
+}
+fn root_dev() -> String {
+    format!("{}p{}", disk_dev(), root_part())
+}
 const BOOT_DIR: &str = "/boot";
 const NEWROOT: &str = "/newroot";
 const P1IMG: &str = "/p1img";
@@ -26,11 +128,10 @@ const BOOTCOUNT: &str = "/boot/updater/bootcount";
 const REQUEST: &str = "/boot/updater/update.request";
 const INPROGRESS: &str = "/boot/updater/update.inprogress";
 const UPDATE_LOG: &str = "/boot/updater/update.log";
-// 连续 3 次没能启动系统就自动进更新模式（正常启动由 boot-ok.service 清零）
+// 连续 3 次没能启动系统就自动进更新模式（正常启动由 okvm-boot-ok.service 清零）
 const MAX_BOOT_ATTEMPTS: u32 = 3;
-// Update page port: avoid 80, where a web UI's permanent HTTP->HTTPS 308
-// redirect gets cached by browsers and survives reboots.
-// Override in p1 at /boot/updater/web.port (sure port <port>).
+// 更新页默认端口：避开 80（one-kvm 的 HTTP→HTTPS 308 会被浏览器永久缓存）
+// 可在 p1 的 /boot/updater/web.port 覆盖（sure port <端口>）
 const WEB_PORT: u16 = 8087;
 const WEB_PORT_FILE: &str = "/boot/updater/web.port";
 const HEAD_SIZE: usize = 1024 * 1024;
@@ -47,7 +148,7 @@ fn configured_web_port() -> u16 {
             Ok(p) if p > 0 => p,
             _ => {
                 print_console(&format!(
-                    "sure: invalid web port {:?}, using {WEB_PORT}",
+                    "updater: invalid web port {:?}, using {WEB_PORT}",
                     s.trim()
                 ));
                 WEB_PORT
@@ -94,7 +195,7 @@ fn write_count(n: u32) {
 
 fn boot_system() -> Result<(), String> {
     umount(BOOT_DIR);
-    if !mount(ROOT_DEV, NEWROOT, "ext4", 0, "") {
+    if !mount(&root_dev(), NEWROOT, "ext4", 0, "") {
         return Err("mount root failed".into());
     }
     for d in ["dev", "proc", "sys", "run"] {
@@ -156,11 +257,29 @@ fn log_update(msg: &str) {
     }
 }
 
+fn console_devs() -> Vec<String> {
+    // 串口设备按 /proc/cmdline 的 console= 决定（OEC=ttyS2，Rock 3C=ttyFIQ0）
+    let mut devs = vec!["/dev/tty1".to_string(), "/dev/ttyS2".to_string()];
+    if let Ok(cmd) = fs::read_to_string("/proc/cmdline") {
+        for tok in cmd.split_whitespace() {
+            if let Some(v) = tok.strip_prefix("console=") {
+                let name = v.split(',').next().unwrap_or("");
+                if !name.is_empty() {
+                    devs.push(format!("/dev/{name}"));
+                }
+            }
+        }
+    }
+    devs.sort();
+    devs.dedup();
+    devs
+}
+
 fn print_console(msg: &str) {
     println!("{msg}");
-    for dev in ["/dev/tty1", "/dev/ttyS2"] {
-        if let Ok(mut f) = OpenOptions::new().write(true).open(dev) {
-            if dev == "/dev/ttyS2" {
+    for dev in console_devs() {
+        if let Ok(mut f) = OpenOptions::new().write(true).open(&dev) {
+            if dev.starts_with("/dev/ttyS") || dev.starts_with("/dev/ttyFIQ") {
                 unsafe {
                     let fd = f.as_raw_fd();
                     let mut t: libc::termios = std::mem::zeroed();
@@ -191,35 +310,57 @@ fn parse_mac(s: &str) -> Option<[u8; 6]> {
     Some(m)
 }
 
-fn fixed_mac() -> Option<[u8; 6]> {
-    // 1) 系统 rootfs 里的 /etc/sure-mac-address
-    if mount(ROOT_DEV, NEWROOT, "ext4", libc::MS_RDONLY as libc::c_ulong, "") {
-        let p = format!("{NEWROOT}/etc/sure-mac-address");
-        let mac = fs::read_to_string(&p).ok().and_then(|s| parse_mac(&s));
-        umount(NEWROOT);
-        if mac.is_some() {
-            return mac;
+// 固定 MAC 的种子：与 /usr/local/sbin/one-kvm-mac.sh 相同的回退链。
+fn mac_seed() -> Option<String> {
+    // 1) SoC serial-number（去空白/NUL；全 0/F 视为未烧录）
+    if let Ok(raw) = fs::read_to_string("/proc/device-tree/serial-number") {
+        let t: String = raw.chars().filter(|c| !c.is_whitespace() && *c != '\0').collect();
+        if !t.is_empty() && !t.chars().all(|c| c == '0' || c == 'F' || c == 'f') {
+            return Some(t);
         }
     }
-    // 2) 从 eMMC CID 派生（与 MAC 派生脚本 一致）
-    let mut cid: Option<String> = None;
+    // 2) eMMC/SD CID
     if let Ok(hosts) = fs::read_dir("/sys/class/mmc_host") {
-        'outer: for h in hosts.flatten() {
+        for h in hosts.flatten() {
             if let Ok(subs) = fs::read_dir(h.path()) {
                 for s in subs.flatten() {
-                    let p = s.path().join("cid");
-                    if let Ok(t) = fs::read_to_string(&p) {
+                    if let Ok(t) = fs::read_to_string(s.path().join("cid")) {
                         let t = t.trim().to_string();
                         if !t.is_empty() {
-                            cid = Some(t);
-                            break 'outer;
+                            return Some(t);
                         }
                     }
                 }
             }
         }
     }
-    let cid = cid?;
+    // 3) machine-id
+    if let Ok(t) = fs::read_to_string("/etc/machine-id") {
+        let t = t.trim().to_string();
+        if !t.is_empty() {
+            return Some(t);
+        }
+    }
+    // 4) hostname
+    fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn fixed_mac() -> Option<[u8; 6]> {
+    // 1) 系统 rootfs 里的 /etc/one-kvm-mac-address
+    if mount(&root_dev(), NEWROOT, "ext4", libc::MS_RDONLY as libc::c_ulong, "") {
+        let p = format!("{NEWROOT}/etc/one-kvm-mac-address");
+        let mac = fs::read_to_string(&p).ok().and_then(|s| parse_mac(&s));
+        umount(NEWROOT);
+        if mac.is_some() {
+            return mac;
+        }
+    }
+    // 2) 按规范 P0-8 / 用户态规范 2.2 的回退链派生（与 one-kvm-mac.sh 一致）：
+    //    SoC serial -> eMMC/SD CID -> machine-id -> hostname
+    let cid = mac_seed()?;
     let digest = Sha256::digest(cid.as_bytes());
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     let suf = &hex[hex.len() - 10..];
@@ -392,8 +533,7 @@ fn run_dhcp(mac: [u8; 6]) -> Option<DhcpOffer> {
     }
     let bcast = std::net::SocketAddr::from(([255, 255, 255, 255], 67));
     let mut buf = [0u8; 1500];
-    // Switches/routers may answer DHCP only after 10+ seconds on cold boot;
-    // 3 attempts (12s) was too short. Retry 15 times (~45s).
+    // 交换机/路由器可能在上电后十几秒才回 DHCP；3 次(12s)太短，改成 15 次(约 45s)
     for attempt in 0..15 {
         let xid = ((std::process::id() as u32) ^ 0x4f4b564d) ^ attempt;
         let discover = build_dhcp(1, xid, mac, None);
@@ -451,7 +591,7 @@ fn setup_network() -> Option<String> {
         }
     };
     print_console(&format!(
-        "sure: fixed MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+        "okvm-updater: fixed MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
     ));
     // 先设一个临时 0.0.0.0/0 让接口起来，DHCP 拿到地址后再设置
@@ -486,7 +626,7 @@ fn setup_network() -> Option<String> {
                 ifr.ifr_ifru.ifru_flags = flags;
                 libc::ioctl(fd, libc::SIOCSIFFLAGS, &mut ifr);
                 if r != 0 {
-                    print_console("sure: set MAC failed");
+                    print_console("okvm-updater: set MAC failed");
                 }
             }
             libc::close(fd);
@@ -500,7 +640,7 @@ fn setup_network() -> Option<String> {
         }
     };
     if let Err(e) = set_interface_network("eth0", mac, offer.ip, offer.mask) {
-        print_console(&format!("sure: set IP failed: {e}"));
+        print_console(&format!("okvm-updater: set IP failed: {e}"));
         return None;
     }
     print_console(&format!(
@@ -518,7 +658,7 @@ struct Part {
     size: u64,  // 字节
 }
 
-fn parse_gpt(buf: &[u8]) -> Result<(Part, Part), String> {
+fn parse_gpt(buf: &[u8], boot_idx: usize, root_idx: usize) -> Result<(Part, Part), String> {
     if buf.len() < 1024 {
         return Err("image header is incomplete".into());
     }
@@ -531,7 +671,7 @@ fn parse_gpt(buf: &[u8]) -> Result<(Part, Part), String> {
     let entry_lba = u64::from_le_bytes(buf[512 + 72..512 + 80].try_into().unwrap());
     let num = u32::from_le_bytes(buf[512 + 80..512 + 84].try_into().unwrap()) as usize;
     let esz = u32::from_le_bytes(buf[512 + 84..512 + 88].try_into().unwrap()) as usize;
-    if num < 2 || !(128..=4096).contains(&esz) {
+    if num <= boot_idx.max(root_idx) || !(128..=4096).contains(&esz) {
         return Err(format!("invalid GPT partition table ({num} entries, {esz} bytes each)"));
     }
     let base = (entry_lba as usize) * 512;
@@ -550,21 +690,25 @@ fn parse_gpt(buf: &[u8]) -> Result<(Part, Part), String> {
             size: (last - first + 1) * 512,
         })
     };
-    Ok((part(0)?, part(1)?))
+    Ok((part(boot_idx)?, part(root_idx)?))
 }
 
 fn live_gpt() -> Result<(Part, Part), String> {
-    let lbs = fs::read_to_string("/sys/block/mmcblk0/queue/logical_block_size")
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(0);
+    let disk = disk_dev();
+    let lbs = fs::read_to_string(format!(
+        "/sys/block/{}/queue/logical_block_size",
+        disk_name()
+    ))
+    .ok()
+    .and_then(|s| s.trim().parse::<u64>().ok())
+    .unwrap_or(0);
     if lbs != 512 {
-        return Err(format!("eMMC logical sector size is {lbs}; only 512 is supported"));
+        return Err(format!("{disk} logical sector size is {lbs}; only 512 is supported"));
     }
-    let mut f = File::open(DISK_DEV).map_err(|e| format!("open {DISK_DEV}: {e}"))?;
+    let mut f = File::open(&disk).map_err(|e| format!("open {disk}: {e}"))?;
     let mut buf = vec![0u8; HEAD_SIZE];
-    f.read_exact(&mut buf).map_err(|e| format!("read {DISK_DEV}: {e}"))?;
-    parse_gpt(&buf)
+    f.read_exact(&mut buf).map_err(|e| format!("read {disk}: {e}"))?;
+    parse_gpt(&buf, boot_part() as usize - 1, root_part() as usize - 1)
 }
 
 #[derive(Clone)]
@@ -621,7 +765,7 @@ fn read_package_meta(path: &Path) -> Result<PackageMeta, String> {
 }
 
 fn read_device_info_mounted() -> Option<DeviceInfo> {
-    let p = Path::new(NEWROOT).join("usr/lib/sure/device.json");
+    let p = Path::new(NEWROOT).join("usr/lib/one-kvm/base.json");
     let text = fs::read_to_string(p).ok()?;
     Some(DeviceInfo {
         model_id: json_get_str(&text, "model_id").unwrap_or_default(),
@@ -631,7 +775,7 @@ fn read_device_info_mounted() -> Option<DeviceInfo> {
 }
 
 fn read_device_info() -> Option<DeviceInfo> {
-    if !mount(ROOT_DEV, NEWROOT, "ext4", libc::MS_RDONLY as libc::c_ulong, "") {
+    if !mount(&root_dev(), NEWROOT, "ext4", libc::MS_RDONLY as libc::c_ulong, "") {
         return None;
     }
     let info = read_device_info_mounted();
@@ -824,7 +968,7 @@ struct Router<'a> {
 impl<'a> Router<'a> {
     fn enable(&mut self) -> io::Result<()> {
         let head = std::mem::take(&mut self.head);
-        let (ip1, ip2) = parse_gpt(&head)
+        let (ip1, ip2) = parse_gpt(&head, boot_part() as usize - 1, root_part() as usize - 1)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let (lp1, lp2) = live_gpt()
             .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
@@ -988,8 +1132,8 @@ fn flash_image(st: &State, device: Option<&DeviceInfo>) -> Result<(), String> {
     let p1 = File::create(P1_STAGE).map_err(|e| format!("create {P1_STAGE}: {e}"))?;
     let p2 = OpenOptions::new()
         .write(true)
-        .open(ROOT_DEV)
-        .map_err(|e| format!("open {ROOT_DEV}: {e}"))?;
+        .open(root_dev())
+        .map_err(|e| format!("open {}: {e}", root_dev()))?;
     let mut router = Router {
         st,
         p1,
@@ -1520,7 +1664,7 @@ fn handle_conn(mut stream: TcpStream, st: Arc<State>, listener_ip: String) {
 
 fn run_updater(port: u16, device: Option<DeviceInfo>) -> ! {
     let ip = iface_ip().unwrap_or_else(|| "0.0.0.0".into());
-    print_console(&format!("sure: update mode, http://{ip}:{port}/"));
+    print_console(&format!("okvm-updater: update mode, http://{ip}:{port}/"));
     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
     let listener = TcpListener::bind(addr).expect("bind web port");
     let st = Arc::new(State::new());
@@ -1540,10 +1684,44 @@ fn run_updater(port: u16, device: Option<DeviceInfo>) -> ! {
     }
 }
 
+// Shimeta AIoT-3588A 的 MCU 看门狗（i2c-6 @0x62，60 秒超时）。
+// 正常系统由 rk3588-mcu-keepalive 喂；SURE 更新模式里没人喂，60 秒后 MCU 硬复位，
+// 更新页刚打开就断。这里由 supervisor 自己喂（协议与 rk3588-mcu-keepalive 一致）。
+fn start_mcu_keepalive() {
+    const I2C_SLAVE: libc::c_ulong = 0x0703;
+    thread::spawn(|| loop {
+        let fd = unsafe {
+            libc::open(
+                b"/dev/i2c-6\0".as_ptr() as *const libc::c_char,
+                libc::O_RDWR,
+            )
+        };
+        if fd < 0 {
+            thread::sleep(Duration::from_secs(1));
+            continue;
+        }
+        unsafe {
+            libc::ioctl(fd, I2C_SLAVE, 0x62 as libc::c_int);
+            libc::write(fd, b"\x32\x01".as_ptr() as *const libc::c_void, 2);
+        }
+        thread::sleep(Duration::from_millis(10));
+        unsafe {
+            libc::write(fd, b"\x51\x33".as_ptr() as *const libc::c_void, 2);
+        }
+        thread::sleep(Duration::from_secs(1));
+        loop {
+            unsafe {
+                libc::write(fd, b"\x33\xAB".as_ptr() as *const libc::c_void, 2);
+            }
+            thread::sleep(Duration::from_secs(5));
+        }
+    });
+}
+
 fn main() {
-    println!("sure: starting as init");
+    println!("okvm-updater: starting as init");
     // 测试模式：在运行中的系统里当普通进程跑 Web 部分，不挂载、不 chroot
-    if let Ok(p) = std::env::var("SURE_UPDATER_TEST") {
+    if let Ok(p) = std::env::var("OKVM_UPDATER_TEST") {
         let port: u16 = p.parse().unwrap_or(8081);
         run_updater(port, None);
     }
@@ -1554,34 +1732,41 @@ fn main() {
     ] {
         mount(src, dst, fstype, 0, data);
     }
+    start_mcu_keepalive();
     let _ = fs::create_dir_all("/tmp");
     mount("tmpfs", "/tmp", "tmpfs", 0, "size=1800M");
     let _ = fs::create_dir_all(BOOT_DIR);
     let _ = fs::create_dir_all(NEWROOT);
     let _ = fs::create_dir_all(P1IMG);
 
+    // 等 SD/eMMC 枚举完（dwmmc 探测可能晚于 /init，Rock 3C 实测约 60ms）
+    match wait_for_disk(8000) {
+        Some(d) => print_console(&format!("okvm-updater: disk ready at {d}")),
+        None => print_console("okvm-updater: no disk found within 8s"),
+    }
+
     let mut want_update = false;
-    if mount(BOOT_DEV, BOOT_DIR, "ext4", 0, "") {
+    if mount(&boot_dev(), BOOT_DIR, "ext4", 0, "") {
         let count = read_count();
         let next = count.saturating_add(1);
         write_count(next);
         if Path::new(INPROGRESS).exists() {
             print_console(&format!(
-                "sure: update in progress, staying in update mode (bootcount {next})"
+                "okvm-updater: update in progress, staying in update mode (bootcount {next})"
             ));
             want_update = true;
         } else if Path::new(REQUEST).exists() {
             let _ = fs::remove_file(REQUEST);
-            print_console(&format!("sure: update requested (bootcount {next})"));
+            print_console(&format!("okvm-updater: update requested (bootcount {next})"));
             want_update = true;
         } else if next > MAX_BOOT_ATTEMPTS {
             print_console(&format!(
-                "sure: bootcount {next} > {MAX_BOOT_ATTEMPTS}, entering update mode"
+                "okvm-updater: bootcount {next} > {MAX_BOOT_ATTEMPTS}, entering update mode"
             ));
             want_update = true;
         }
     } else {
-        print_console("sure: cannot mount boot partition, entering update mode");
+        print_console("okvm-updater: cannot mount boot partition, entering update mode");
         want_update = true;
     }
 
@@ -1589,8 +1774,8 @@ fn main() {
     if want_update {
         let device = read_device_info();
         match setup_network() {
-            Some(ip) => print_console(&format!("sure: network up at {ip}")),
-            None => print_console("sure: network setup failed"),
+            Some(ip) => print_console(&format!("okvm-updater: network up at {ip}")),
+            None => print_console("okvm-updater: network setup failed"),
         }
         run_updater(web_port, device);
     }
@@ -1598,7 +1783,7 @@ fn main() {
     match boot_system() {
         Ok(()) => unreachable!(),
         Err(e) => {
-            print_console(&format!("sure: boot system failed: {e}"));
+            print_console(&format!("okvm-updater: boot system failed: {e}"));
             let _ = setup_network();
             run_updater(web_port, read_device_info());
         }
