@@ -90,16 +90,15 @@ updater 在 p1 暂存完成后、**写 p2 之前**读取并校验：
 
 ## 5. 启动流程
 
+```mermaid
+flowchart LR
+    A[SoC ROM] --> B[厂商 U-Boot] --> C[内核<br/>Image + initrd] --> D[supervisor<br/>bootcount++]
+    D -->|正常| E[chroot p2<br/>/sbin/init]
+    D -->|更新| F[8087<br/>写 p2 → 替换 p1 → 重启]
+    E -.->|sure-boot-ok| G[bootcount = 0]
 ```
-SoC ROM → 厂商 U-Boot → p1 extlinux → /Image + /updater/initrd.img
-        → supervisor:
-            1. bootcount++
-            2. update.inprogress 存在   → update mode（不启动系统）
-            3. update.request 存在      → update mode
-            4. bootcount > 3            → update mode
-            5. 否则 chroot 进 p2 → /sbin/init
-            6. 系统启动成功后 boot-ok.service 清零 bootcount
-```
+
+进入更新模式的条件：`update.inprogress` 存在、`update.request` 存在、或 `bootcount > 3`。
 
 extlinux 的 `INITRD` **必须**指向 `/updater/initrd.img`；`APPEND` 保持厂商/部署参数。
 

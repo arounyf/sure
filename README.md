@@ -16,11 +16,11 @@ SURE-1 是一套面向 Arm64 嵌入式 Linux 的**单槽、无 A/B、断电可�
 
 ## 架构
 
-```
-SoC ROM → 厂商 U-Boot → p1 extlinux → /Image + /updater/initrd.img
-        → supervisor（initramfs）
-            ├─ 正常：chroot 进 p2 → /sbin/init
-            └─ 更新：Web 页面（上传整盘镜像 → 校验 → 写 p2 → 更新 p1 文件 → 重启）
+```mermaid
+flowchart LR
+    A[SoC ROM] --> B[厂商 U-Boot] --> C[内核<br/>Image + initrd] --> D[supervisor]
+    D -->|正常| E[chroot p2<br/>/sbin/init]
+    D -->|更新| F[8087<br/>写 p2 → 替换 p1 → 重启]
 ```
 
 分区：
