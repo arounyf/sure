@@ -310,7 +310,7 @@ fn parse_mac(s: &str) -> Option<[u8; 6]> {
     Some(m)
 }
 
-// 固定 MAC 的种子：与 /usr/local/sbin/one-kvm-mac.sh 相同的回退链。
+// 固定 MAC 的种子：与 /usr/local/sbin/firmware-mac.sh 相同的回退链。
 fn mac_seed() -> Option<String> {
     // 1) SoC serial-number（去空白/NUL；全 0/F 视为未烧录）
     if let Ok(raw) = fs::read_to_string("/proc/device-tree/serial-number") {
@@ -349,16 +349,16 @@ fn mac_seed() -> Option<String> {
 }
 
 fn fixed_mac() -> Option<[u8; 6]> {
-    // 1) 系统 rootfs 里的 /etc/one-kvm-mac-address
+    // 1) 系统 rootfs 里的 /etc/firmware-mac-address
     if mount(&root_dev(), NEWROOT, "ext4", libc::MS_RDONLY as libc::c_ulong, "") {
-        let p = format!("{NEWROOT}/etc/one-kvm-mac-address");
+        let p = format!("{NEWROOT}/etc/firmware-mac-address");
         let mac = fs::read_to_string(&p).ok().and_then(|s| parse_mac(&s));
         umount(NEWROOT);
         if mac.is_some() {
             return mac;
         }
     }
-    // 2) 按规范 P0-8 / 用户态规范 2.2 的回退链派生（与 one-kvm-mac.sh 一致）：
+    // 2) 按规范 P0-8 / 用户态规范 2.2 的回退链派生（与 firmware-mac.sh 一致）：
     //    SoC serial -> eMMC/SD CID -> machine-id -> hostname
     let cid = mac_seed()?;
     let digest = Sha256::digest(cid.as_bytes());
@@ -765,8 +765,10 @@ fn read_package_meta(path: &Path) -> Result<PackageMeta, String> {
 }
 
 fn read_device_info_mounted() -> Option<DeviceInfo> {
-    let p = Path::new(NEWROOT).join("usr/lib/one-kvm/base.json");
-    let text = fs::read_to_string(p).ok()?;
+    // 新镜像在 /usr/lib/firmware/，旧镜像（<=v2）在 /usr/lib/one-kvm/
+    let text = fs::read_to_string(Path::new(NEWROOT).join("usr/lib/firmware/base.json"))
+        .or_else(|_| fs::read_to_string(Path::new(NEWROOT).join("usr/lib/one-kvm/base.json")))
+        .ok()?;
     Some(DeviceInfo {
         model_id: json_get_str(&text, "model_id").unwrap_or_default(),
         kernel: json_get_str(&text, "kernel").unwrap_or_default(),
