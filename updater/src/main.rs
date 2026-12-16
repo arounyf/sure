@@ -1264,6 +1264,13 @@ fn rewrite_fdt(conf: &Path, fdt: &str) -> io::Result<()> {
 fn update_boot_files() -> Result<(), String> {
     let conf = Path::new(BOOT_DIR).join("extlinux/extlinux.conf");
     let old_fdt = read_fdt_line(&conf);
+    // 旧包没有 variant 字段时按 full 处理
+    let old_pkg_path = Path::new(BOOT_DIR).join("updater/package.json");
+    let old_pkg = fs::read_to_string(&old_pkg_path).unwrap_or_default();
+    let old_variant = {
+        let v = json_get_str(&old_pkg, "variant").unwrap_or_default();
+        if v.is_empty() { "full".to_string() } else { v }
+    };
 
     // 保留上一版 supervisor，便于手动回退（不影响正在运行的实例）
     let live_initrd = Path::new(BOOT_DIR).join("updater/initrd.img");
@@ -1297,13 +1304,27 @@ fn update_boot_files() -> Result<(), String> {
     loop_umount(&dev, P1IMG);
     let _ = fs::remove_file(P1_STAGE);
     res?;
-    // 保留部署时切换过的 FDT（例如 -onekvm.dtb）：镜像里没有这个文件，但设备上还在
-    if let Some(fdt) = old_fdt {
-        let rel = fdt.trim_start_matches('/');
-        if Path::new(BOOT_DIR).join(rel).exists() {
-            rewrite_fdt(&conf, &fdt).map_err(|e| format!("failed to keep FDT: {e}"))?;
-            print_console(&format!("updater: keeping FDT {fdt}"));
+    // 保留部署时切换过的 FDT（例如 -onekvm.dtb）：仅在包类型（variant）相同的情况下保留；
+    // full ↔ onekvm 互刷时使用新包自带的默认 FDT（onekvm 包默认 OneKVM DTB）
+    let new_pkg = fs::read_to_string(Path::new(BOOT_DIR).join("updater/package.json"))
+        .unwrap_or_default();
+    let new_variant = {
+        let v = json_get_str(&new_pkg, "variant").unwrap_or_default();
+        if v.is_empty() { "full".to_string() } else { v }
+    };
+    if old_variant == new_variant {
+        if let Some(fdt) = old_fdt {
+            let rel = fdt.trim_start_matches('/');
+            if Path::new(BOOT_DIR).join(rel).exists() {
+                rewrite_fdt(&conf, &fdt).map_err(|e| format!("failed to keep FDT: {e}"))?;
+                print_console(&format!("updater: keeping FDT {fdt}"));
+            }
         }
+    } else {
+        print_console(&format!(
+            "updater: variant changed {} -> {}, using package default FDT",
+            old_variant, new_variant
+        ));
     }
     write_count(0);
     Ok(())
