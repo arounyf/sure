@@ -108,7 +108,6 @@ async function loadDtb(){
 function dtbVariant(name){ return dtbVariants.find(v => v.name === name); }
 function serialNote(v){
   if (v && v.serial === false) return " 该变体不使用串口控制台，切换后串口不可用。";
-  if (v && v.serial === true) return " 该变体保留串口控制台。";
   return "";
 }
 function updateDtbHint(){
@@ -121,7 +120,6 @@ async function switchDtb(){
   const v = dtbVariant(name);
   let msg = "切换 DTB 到 " + name + "？\n\n重启设备后生效。";
   if (v && v.serial === false) msg += "\n该变体不使用串口控制台，切换后串口不可用。";
-  else if (v && v.serial === true) msg += "\n该变体保留串口控制台。";
   if (!confirm(msg)) return;
   try {
     const r = await fetch("/dtb?name=" + encodeURIComponent(name), {method:"POST"});

@@ -4,7 +4,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-OUT_DIR=${OUT_DIR:-/root/updater-out}
+OUT_DIR=${OUT_DIR:-/root/Repositories/local/kvm-products/build-host/updater-out}
 export PATH="$PATH:/root/.cargo/bin"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
 export RUSTFLAGS="-C target-feature=+crt-static"
